@@ -6,8 +6,11 @@
 # The server keeps no persistent state: no volume is needed (or wanted).
 services:
   ah-mcp:
-    image: ghcr.io/fedorov-xyz/ah-mcp:latest
+    # Always built from this checkout (the De Assistent fork), never pulled:
+    # a pulled upstream image would lack this fork's changes.
+    image: ah-mcp-local:latest
     build: .
+    pull_policy: build
     restart: unless-stopped
     env_file: .env
     ports:

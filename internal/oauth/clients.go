@@ -130,6 +130,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 			registrationError(w, "invalid_redirect_uri", err.Error())
 			return
 		}
+		if !s.redirectAllowed(u) {
+			registrationError(w, "invalid_redirect_uri", "redirect_uri host is not allowed on this server")
+			return
+		}
 	}
 	if m := req.TokenEndpointAuthMethod; m != "" && m != "none" {
 		registrationError(w, "invalid_client_metadata", "only public clients (token_endpoint_auth_method=none) are supported")
@@ -164,6 +168,11 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		"response_types":             []string{"code"},
 		"token_endpoint_auth_method": "none",
 	})
+}
+
+// redirectAllowed applies AH_MCP_REDIRECT_HOSTS (all allowed when unset).
+func (s *Server) redirectAllowed(redirectURI string) bool {
+	return s.opts.RedirectAllowed == nil || s.opts.RedirectAllowed(redirectURI)
 }
 
 func registrationError(w http.ResponseWriter, code, desc string) {

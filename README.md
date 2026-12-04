@@ -94,7 +94,7 @@ hCaptcha that rejects the host `localhost`, so the "Inloggen" button never
 becomes active. (`localhost` is accepted by the config, and the server warns
 at startup.)
 
-The image is `ghcr.io/fedorov-xyz/ah-mcp` (linux/amd64, linux/arm64). Releases
+The upstream image is `ghcr.io/fedorov-xyz/ah-mcp` (linux/amd64, linux/arm64); it does not contain this fork's changes, so `docker-compose.yml` builds from the checkout (`pull_policy: build`). Releases
 are described in [RELEASING.md](RELEASING.md).
 
 ## Connecting MCP clients
@@ -152,7 +152,8 @@ Everything is configured through environment variables (see
 |---|---|---|
 | `AH_MCP_BASE_URL` | — (required) | Public origin, e.g. `https://ah-mcp.example.com`. Must be `https://` except for `localhost`/`127.0.0.1`. All OAuth URLs derive from it, never from `Host`/`X-Forwarded-*`. |
 | `AH_MCP_SECRET_KEY` | — (required) | base64, ≥ 32 bytes decoded. Generate with `openssl rand -base64 32`. Changing it logs everyone out. |
-| `AH_MCP_ALLOWED_EMAILS` | empty = **anyone with an AH account** | Comma-separated, case-insensitive. |
+| `AH_MCP_ALLOWED_EMAILS` | empty = **anyone with an AH account** | Comma-separated, case-insensitive. **Required** unless the base URL is on 127.0.0.1/localhost. |
+| `AH_MCP_REDIRECT_HOSTS` | empty = any valid redirect URI | Comma-separated hosts OAuth clients may receive sign-ins at over https (e.g. `claude.ai,de-assistent.nl`); loopback http is always allowed, other schemes are refused once set. Checked at registration and at every `/oauth/authorize`. **Required** unless the base URL is on 127.0.0.1/localhost. |
 | `AH_MCP_SESSION_TTL` | `720h` | Refresh-token (session) lifetime, renewed on every refresh. Minimum `1h`. |
 | `AH_MCP_PORT` | `3000` | |
 | `AH_MCP_BIND` | `127.0.0.1` (image: `0.0.0.0`) | IP address to listen on. |
@@ -311,6 +312,14 @@ A test checks this table against the tool registry.
   and — only for a browser holding the login cookie of a live sign-in — the
   relayed AH login page. Everything else needs a valid sealed access token with
   the right audience. Unknown or expired sids get 404 and nothing is proxied.
+- **Sign-ins go only where they should** (this fork). The consent page,
+  which shows where the sign-in will be sent, sets a short-lived cookie for
+  that sign-in; `/oauth/ah/<sid>/start` refuses a browser without it. So a
+  start link mailed to someone else (an attacker who registered their own
+  redirect URI and keeps the PKCE verifier) does not work: they would have to
+  send the authorize URL, whose consent page names their host. On top,
+  `AH_MCP_REDIRECT_HOSTS` limits which hosts can receive codes at all, and on
+  a public base URL both it and `AH_MCP_ALLOWED_EMAILS` are required.
 - **Why the login proxy sits at the root.** AH's login page is a Next.js app
   whose runtime only recognises its own root-relative asset paths
   (`/login/_next/…`); under a path prefix it never starts (the "Inloggen"

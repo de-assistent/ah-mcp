@@ -55,8 +55,11 @@ type Options struct {
 	SessionTTL time.Duration
 	// EmailAllowed implements AH_MCP_ALLOWED_EMAILS.
 	EmailAllowed func(email string) bool
-	Sealer       *seal.Sealer
-	AH           AHAuth
+	// RedirectAllowed implements AH_MCP_REDIRECT_HOSTS: whether a client may
+	// receive codes at this redirect URI. Nil allows every valid URI.
+	RedirectAllowed func(redirectURI string) bool
+	Sealer          *seal.Sealer
+	AH              AHAuth
 	// AHLoginBase is the AH login host the proxy relays to.
 	AHLoginBase string
 	Logger      *slog.Logger
