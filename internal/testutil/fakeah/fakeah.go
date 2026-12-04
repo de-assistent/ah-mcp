@@ -665,6 +665,9 @@ func (f *Fake) stateLocked() string {
 	return "REOPENED"
 }
 
+// LastChange is the fake order's lastUserChangeTime.
+const LastChange = "2026-12-05T09:30:00.000Z"
+
 // ClosingTime is the fake order's closing time.
 func ClosingTime() string {
 	return time.Now().UTC().Add(24 * time.Hour).Truncate(time.Hour).Format("2006-01-02T15:04:05.000Z")
@@ -691,7 +694,7 @@ func (f *Fake) checkout(vars map[string]any) map[string]any {
 	money := func(v float64) map[string]any { return map[string]any{"amount": v} }
 	return map[string]any{"data": map[string]any{
 		"order": map[string]any{
-			"id": 7777, "state": f.stateLocked(), "shoppingType": "DELIVERY", "closingDateTimeStamp": ClosingTime(),
+			"id": 7777, "state": f.stateLocked(), "shoppingType": "DELIVERY", "closingDateTimeStamp": ClosingTime(), "lastUserChangeTime": LastChange,
 			"delivery": map[string]any{"method": "HOME_DELIVERY", "date": time.Now().AddDate(0, 0, 2).Format("2006-01-02"), "slot": "18:00 - 20:00"},
 			"checkoutOverview": map[string]any{
 				"preselectedPaymentMethod": "PAY_AT_DELIVERY", "groceriesQuantity": count,

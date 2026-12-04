@@ -288,8 +288,9 @@ mobile GraphQL API:
   `preview_token`, a hash of the order id, lines and quantities, the amount
   and the closing time.
 - `ah_checkout_confirm` (destructive, not idempotent) loads the order again
-  and calls `checkoutConfirmOrderV4(orderId, orderInfo: {purchaseStampsBooklets:
-  0, paymentMethod: {method: PAY_AT_DELIVERY}})` only when the token still
+  and calls `checkoutConfirmOrderV4(orderId, orderInfo: {channel: IOS,
+  orderLastModified: <the order's lastUserChangeTime>, paymentMethod:
+  PAY_AT_DELIVERY})` only when the token still
   matches, AH reports no problems, the closing time has not passed, the order
   is not already placed, and `confirm="yes"`. A changed order gives
   `confirm_required` with a new preview. A payment step (redirect or poll) in

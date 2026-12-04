@@ -169,7 +169,11 @@ func (d *Deps) checkoutConfirmTool() server.ServerTool {
 			return toolError(codeConfirm, `placing an order needs confirm="yes" after the user agreed to the preview`,
 				map[string]any{"preview": preview}), nil
 		}
-		res, err := ah.ConfirmOrder(c.ctx, c.c, co.OrderID)
+		if co.LastChange == "" {
+			return toolError(codeUpstream, "Albert Heijn did not say when the order was last changed, which placing needs; place it in the AH app",
+				map[string]any{"preview": preview}), nil
+		}
+		res, err := ah.ConfirmOrder(c.ctx, c.c, co.OrderID, co.LastChange)
 		d.afterCartMutation(c)
 		if err != nil {
 			fail := d.upstream(c, "place order", err)
