@@ -44,17 +44,22 @@ func (d *Deps) whoamiTool() server.ServerTool {
 
 func (d *Deps) serverInfoTool() server.ServerTool {
 	tool := mcp.NewTool("ah_server_info",
-		mcp.WithDescription("Report the ah-mcp server version, the appie-go library version, the auth mode (always oauth), whether an email allowlist is enabled, cache statistics and uptime. "+
+		mcp.WithDescription("Report the ah-mcp server version, the appie-go library version, the auth mode (oauth, or account for one shared AH account), where its source code is published, whether an email allowlist is enabled, cache statistics and uptime. "+
 			"Use it when debugging; it does not call Albert Heijn."),
 		readOnly("Albert Heijn: Server Info"),
 	)
 	return server.ServerTool{Tool: tool, Handler: func(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		authMode := "oauth"
+		if d.AccountMode {
+			authMode = "account"
+		}
 		data := map[string]any{
 			"version":           d.Version,
 			"commit":            d.Commit,
 			"appie_go_version":  depVersion("github.com/gwillem/appie-go"),
 			"mcp_go_version":    depVersion("github.com/mark3labs/mcp-go"),
-			"auth_mode":         "oauth",
+			"auth_mode":         authMode,
+			"source":            SourceURL,
 			"allowlist_enabled": d.AllowlistEnabled,
 			"cache":             d.Cache.Stats(),
 			"uptime_seconds":    int64(d.now().Sub(d.Started) / time.Second),

@@ -1,5 +1,8 @@
 # Upstream sources
 
+This repository is a git fork of
+[fedorov-xyz/ah-mcp](https://github.com/fedorov-xyz/ah-mcp) (forked at
+`66b94ba`, 2026-12-04; take its changes by merging its `master`). Upstream
 ah-mcp is not a git fork, but a derivative work of the AGPL-3.0 projects
 below. Every adapted file keeps the upstream copyright line and an
 `// Adapted from <repo>/<path> @ <commit> (AGPL-3.0)` header. See README →

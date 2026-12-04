@@ -304,8 +304,8 @@ func PatchNotes(ctx context.Context, c GraphQLDoer, notes []NotePatch) error {
 // (a delivery/pickup slot was chosen in the AH app).
 //
 // UNVERIFIED: heuristic from MaxTomahawk/ah-mcp@a770dfb (basketHasActiveOrder).
-// Only the "no active order" case was verified (2026-10-01); detection of a
-// real active order has not been observed yet.
+// Verified for "no active order" (2026-10-01) and for a reopened order
+// (2026-12-05); a draft order (slot chosen, never placed) not yet observed.
 func (b Basket) HasActiveOrder() bool {
 	return b.ItemsInOrder != nil || b.Summary.ShoppingType != "" || b.Summary.DeliveryDate != ""
 }

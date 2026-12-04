@@ -203,7 +203,9 @@ func TestREADMECatalogueMatchesRegistry(t *testing.T) {
 // Out-of-scope AH operations must stay unreachable from the code base.
 func TestOutOfScopeOperationsUnreachable(t *testing.T) {
 	forbidden := []string{"CheckShoppingListItem(", "favoriteList",
-		"AddToFavoriteList(", "RemoveFromFavoriteList(", "choose-and-activate", "ah_login", "ah_logout", "NewSSEServer", "NewStdioServer"}
+		"AddToFavoriteList(", "RemoveFromFavoriteList(", "choose-and-activate", "ah_login", "ah_logout", "NewSSEServer", "NewStdioServer",
+		// No new orders, cancelling, slots or online payment (README: What it is / is not).
+		"orderCreate", "orderCancel", "cancelOrder", "subscriptionSetFixedDeliverySlot", "deliverySlotReserve", "IDEAL", "sddTokenId"}
 	for _, root := range []string{"../../internal", "../../cmd"} {
 		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
@@ -232,6 +234,13 @@ func TestSystemTools(t *testing.T) {
 	}
 	if _, hasCache := info["cache"]; !hasCache {
 		t.Fatal("server_info without cache stats")
+	}
+	if info["source"] != SourceURL {
+		t.Fatalf("server_info source = %v", info["source"])
+	}
+	h.d.AccountMode = true
+	if info := h.ok("ah_server_info", nil); info["auth_mode"] != "account" {
+		t.Fatalf("server_info in account mode = %v", info["auth_mode"])
 	}
 }
 
