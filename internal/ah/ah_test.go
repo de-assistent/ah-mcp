@@ -552,3 +552,11 @@ func TestOfferTitleMatch(t *testing.T) {
 		}
 	}
 }
+
+// Live AH refuses payments.paymentStatus on checkoutConfirmOrderV4 (2026-12-05),
+// which made every confirm fail validation before it ran.
+func TestConfirmMutationLeavesOutPaymentStatus(t *testing.T) {
+	if strings.Contains(confirmMutation, "paymentStatus") {
+		t.Fatal("confirmMutation selects paymentStatus, which AH refuses")
+	}
+}
