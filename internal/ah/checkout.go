@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -28,6 +29,7 @@ type Checkout struct {
 	State           string // e.g. REOPENED, SUBMITTED
 	ShoppingType    string
 	ClosingTime     string // RFC 3339, UTC
+	LastChange      string // order.lastUserChangeTime, sent back as orderLastModified when placing
 	DeliveryDate    string
 	DeliveryMethod  string
 	DeliverySlot    string
@@ -85,6 +87,7 @@ const checkoutQuery = `query MCPCheckout($id: Int!, $channel: PaymentChannel!, $
     state
     shoppingType
     closingDateTimeStamp
+    lastUserChangeTime
     delivery { method date slot }
     checkoutOverview(paymentMethod: $paymentMethod, channel: $channel) {
       preselectedPaymentMethod
@@ -153,6 +156,7 @@ func FetchCheckout(ctx context.Context, c GraphQLDoer, orderID int) (*Checkout, 
 			State                string `json:"state"`
 			ShoppingType         string `json:"shoppingType"`
 			ClosingDateTimeStamp string `json:"closingDateTimeStamp"`
+			LastUserChangeTime   string `json:"lastUserChangeTime"`
 			Delivery             struct {
 				Method string `json:"method"`
 				Date   string `json:"date"`
@@ -196,6 +200,7 @@ func FetchCheckout(ctx context.Context, c GraphQLDoer, orderID int) (*Checkout, 
 	ov := o.CheckoutOverview
 	co := &Checkout{
 		OrderID: orderID, State: o.State, ShoppingType: o.ShoppingType, ClosingTime: o.ClosingDateTimeStamp,
+		LastChange:   o.LastUserChangeTime,
 		DeliveryDate: o.Delivery.Date, DeliveryMethod: o.Delivery.Method, DeliverySlot: o.Delivery.Slot,
 		PaymentMethod: ov.PreselectedPaymentMethod, Groceries: ov.GroceriesQuantity,
 		BasketPrice: ov.BasketPrice.Amount, BonusDiscount: ov.TotalBonusDiscount.Amount,
@@ -252,12 +257,17 @@ type ConfirmResult struct {
 
 // confirmMutation places (submits) an order, paid at delivery.
 //
-// UNVERIFIED: argument names checkoutConfirmOrderV4(orderId: Int!, orderInfo:
-// CheckoutConfirmOrderPayloadV4!) from a GraphQL validation error on
-// 2026-12-04; the orderInfo fields from the payload www.ah.nl sends when
-// confirming with "betaal bij bezorging" (browser capture, 2026-12-04).
-// The selection set passed AH's validation on 2026-12-05 (sent without its
-// required arguments, so it was never run). The 2026-01 schema dump lists
+// Argument names checkoutConfirmOrderV4(orderId: Int!, orderInfo:
+// CheckoutConfirmOrderPayloadV4!) come from a GraphQL validation error on
+// 2026-12-04. The orderInfo fields and the selection set passed AH's validation
+// on 2026-12-05 (sent without orderId, so never run): orderInfo takes
+// channel: PaymentChannel!, orderLastModified: String! and paymentMethod as a
+// PaymentMethod enum; purchaseStampsBooklets and paymentMethod { method }
+// (what www.ah.nl's server action sends) do not exist here.
+//
+// UNVERIFIED: that orderLastModified is order.lastUserChangeTime (the only
+// change time on Order; www.ah.nl gets its value server-side). If it is not,
+// AH refuses the confirm and nothing is placed. The 2026-01 schema dump lists
 // payments.paymentStatus, but live AH refuses it ("Cannot query field"), which
 // failed every confirm before it ran; do not add it back.
 const confirmMutation = `mutation MCPCheckoutConfirm($orderId: Int!, $orderInfo: CheckoutConfirmOrderPayloadV4!) {
@@ -278,10 +288,16 @@ const confirmMutation = `mutation MCPCheckoutConfirm($orderId: Int!, $orderInfo:
   }
 }`
 
+// ErrNoLastChange: AH did not say when the order last changed, which placing needs.
+var ErrNoLastChange = errors.New("AH did not report when the order was last changed")
+
 // ConfirmOrder submits the order with payment at delivery. It is never
 // retried by this package; the caller must not call it twice for one
 // confirmation.
-func ConfirmOrder(ctx context.Context, c GraphQLDoer, orderID int) (*ConfirmResult, error) {
+func ConfirmOrder(ctx context.Context, c GraphQLDoer, orderID int, lastChange string) (*ConfirmResult, error) {
+	if lastChange == "" {
+		return nil, ErrNoLastChange
+	}
 	var resp struct {
 		R struct {
 			Status       string           `json:"status"`
@@ -303,8 +319,9 @@ func ConfirmOrder(ctx context.Context, c GraphQLDoer, orderID int) (*ConfirmResu
 	vars := map[string]any{
 		"orderId": orderID,
 		"orderInfo": map[string]any{
-			"purchaseStampsBooklets": 0,
-			"paymentMethod":          map[string]any{"method": PayAtDelivery},
+			"channel":           paymentChannel,
+			"orderLastModified": lastChange,
+			"paymentMethod":     PayAtDelivery,
 		},
 	}
 	if err := c.DoGraphQL(ctx, confirmMutation, vars, &resp); err != nil {

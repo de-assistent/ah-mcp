@@ -3,6 +3,8 @@ package tools
 import (
 	"testing"
 	"time"
+
+	"github.com/fedorov-xyz/ah-mcp/internal/testutil/fakeah"
 )
 
 func TestCheckoutPreviewNeedsActiveOrder(t *testing.T) {
@@ -50,8 +52,8 @@ func TestCheckoutConfirmPlacesExactlyThePreview(t *testing.T) {
 	}
 	vars := h.fake.LastConfirmVars
 	info, _ := vars["orderInfo"].(map[string]any)
-	pm, _ := info["paymentMethod"].(map[string]any)
-	if vars["orderId"] != 7777.0 || pm["method"] != "PAY_AT_DELIVERY" || info["purchaseStampsBooklets"] != 0.0 {
+	if vars["orderId"] != 7777.0 || info["paymentMethod"] != "PAY_AT_DELIVERY" || info["channel"] != "IOS" ||
+		info["orderLastModified"] != fakeah.LastChange || len(info) != 3 {
 		t.Fatalf("confirm vars = %v", vars)
 	}
 
