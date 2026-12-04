@@ -193,6 +193,9 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	mutation := IsMutation(req.Method, req.URL.Path, body)
+	// Placing an order is never repeated, not even on 429: a second
+	// attempt could place it twice.
+	placesOrder := mutation && bytes.Contains(body, []byte("checkoutConfirmOrder"))
 	attempts, base, maxd := t.params()
 	sleep := t.Sleep
 	if sleep == nil {
@@ -214,7 +217,7 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		status := resp.StatusCode
-		retryable := status == http.StatusTooManyRequests || (!mutation && status >= 500)
+		retryable := !placesOrder && (status == http.StatusTooManyRequests || (!mutation && status >= 500))
 		if !retryable {
 			if status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound {
 				drain(resp)

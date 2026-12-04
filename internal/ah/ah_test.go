@@ -120,6 +120,16 @@ func TestStatusErrors(t *testing.T) {
 	}
 }
 
+func TestPlacingAnOrderIsNeverRetried(t *testing.T) {
+	var slept []time.Duration
+	rs := newRetryServer(t, 429)
+	resp, err := retryClient(&slept).Post(rs.URL+"/graphql", "application/json",
+		strings.NewReader(`{"query":"mutation MCPCheckoutConfirm { checkoutConfirmOrderV4(orderId: 1) { status } }"}`))
+	if rs.hits.Load() != 1 || len(slept) != 0 {
+		t.Fatalf("order placement retried: hits=%d resp=%v err=%v", rs.hits.Load(), resp, err)
+	}
+}
+
 func TestIsMutation(t *testing.T) {
 	for _, c := range []struct {
 		method, path, body string

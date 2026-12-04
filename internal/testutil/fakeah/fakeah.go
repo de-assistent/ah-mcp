@@ -68,6 +68,14 @@ type Fake struct {
 	// slot date (its date comes from the order details).
 	OpenDelivered, OpenUndated bool
 
+	// OutOfStock makes the checkout report this product as unavailable.
+	OutOfStock int
+	// ConfirmFails makes the confirm mutation answer FAILED.
+	ConfirmFails bool
+	// LastCheckoutVars and LastConfirmVars hold the variables of the last
+	// checkout query and confirm mutation.
+	LastCheckoutVars, LastConfirmVars map[string]any
+
 	ExchangeCalls atomic.Int64
 	RefreshCalls  atomic.Int64
 
@@ -79,6 +87,7 @@ type Fake struct {
 	notes          []Note
 	activeOrder    bool
 	draftOrder     bool
+	submitted      bool
 	order          map[int]int
 	ops            map[string]int
 	orderPuts      []map[string]int
@@ -139,7 +148,7 @@ func (f *Fake) SetDraftOrder(items map[int]int) {
 func (f *Fake) SetActiveOrder(active bool, items map[int]int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.activeOrder, f.draftOrder = active, false
+	f.activeOrder, f.draftOrder, f.submitted = active, false, false
 	f.order = map[int]int{}
 	for k, v := range items {
 		f.order[k] = v
@@ -386,6 +395,12 @@ func (f *Fake) serveGraphQL(w http.ResponseWriter, r *http.Request) {
 		f.op("basket_update")
 		f.mutateBasket(req.Variables, false)
 		writeJSON(w, 200, map[string]any{"data": map[string]any{"basketItemsUpdate": map[string]any{"status": "SUCCESS", "result": f.basketJSON()}}})
+	case strings.Contains(q, "MCPCheckoutConfirm"):
+		f.op("checkout_confirm")
+		writeJSON(w, 200, f.confirm(req.Variables))
+	case strings.Contains(q, "MCPCheckout"):
+		f.op("checkout")
+		writeJSON(w, 200, f.checkout(req.Variables))
 	case strings.Contains(q, "MCPBasket"):
 		f.op("basket")
 		writeJSON(w, 200, map[string]any{"data": map[string]any{"basket": f.basketJSON()}})
@@ -531,11 +546,7 @@ func (f *Fake) serveOrderSummary(w http.ResponseWriter) {
 		total += float64(qty) * 1.5
 		products = append(products, map[string]any{"amount": qty, "quantity": qty, "product": map[string]any{"webshopId": id, "title": titleFor(id)}})
 	}
-	state := "REOPENED"
-	if f.draftOrder {
-		state = "NEW"
-	}
-	writeJSON(w, 200, map[string]any{"id": 7777, "state": state, "shoppingType": "DELIVERY",
+	writeJSON(w, 200, map[string]any{"id": 7777, "state": f.stateLocked(), "shoppingType": "DELIVERY",
 		"totalPrice":          map[string]any{"priceTotalPayable": total, "priceDiscount": 0.5},
 		"deliveryInformation": map[string]any{"deliveryDate": time.Now().AddDate(0, 0, 2).Format("2006-01-02"), "deliveryStartTime": "18:00", "deliveryEndTime": "20:00"},
 		"orderedProducts":     products})
@@ -582,6 +593,7 @@ func (f *Fake) serveOrderPut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f.orderPuts = append(f.orderPuts, put)
+	f.submitted = false // an edit reopens a placed order
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -639,4 +651,70 @@ func (f *Fake) receiptsPage(vars map[string]any) map[string]any {
 		page = all[offset:min(offset+limit, len(all))]
 	}
 	return map[string]any{"data": map[string]any{"posReceiptsPage": map[string]any{"posReceipts": page}}}
+}
+
+// stateLocked is the order state: NEW for a draft, SUBMITTED once placed
+// and unchanged, REOPENED otherwise.
+func (f *Fake) stateLocked() string {
+	switch {
+	case f.draftOrder:
+		return "NEW"
+	case f.submitted:
+		return "SUBMITTED"
+	}
+	return "REOPENED"
+}
+
+// ClosingTime is the fake order's closing time.
+func ClosingTime() string {
+	return time.Now().UTC().Add(24 * time.Hour).Truncate(time.Hour).Format("2006-01-02T15:04:05.000Z")
+}
+
+func (f *Fake) checkout(vars map[string]any) map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.LastCheckoutVars = vars
+	if !f.activeOrder {
+		return map[string]any{"errors": []any{map[string]any{"message": "Subgraph errors redacted"}}, "data": map[string]any{"order": nil}}
+	}
+	var total float64
+	count := 0
+	for _, qty := range f.order {
+		total += float64(qty) * 1.5
+		count += qty
+	}
+	var atp any
+	if f.OutOfStock != 0 {
+		atp = map[string]any{"stockLimits": []any{map[string]any{"available": 0, "count": f.order[f.OutOfStock],
+			"product": map[string]any{"id": f.OutOfStock, "title": titleFor(f.OutOfStock)}}}, "orderLimits": []any{}}
+	}
+	money := func(v float64) map[string]any { return map[string]any{"amount": v} }
+	return map[string]any{"data": map[string]any{
+		"order": map[string]any{
+			"id": 7777, "state": f.stateLocked(), "shoppingType": "DELIVERY", "closingDateTimeStamp": ClosingTime(),
+			"delivery": map[string]any{"method": "HOME_DELIVERY", "date": time.Now().AddDate(0, 0, 2).Format("2006-01-02"), "slot": "18:00 - 20:00"},
+			"checkoutOverview": map[string]any{
+				"preselectedPaymentMethod": "PAY_AT_DELIVERY", "groceriesQuantity": count,
+				"basketPrice": money(total), "totalBonusDiscount": money(0.5), "totalAdditionalItems": money(0.35),
+				"additionalItems": []any{map[string]any{"title": "Statiegeld", "type": "DEPOSIT", "amount": 1, "price": money(0.35)}},
+				"totalPrice":      money(total - 0.15), "paymentAmount": money(total - 0.15),
+			},
+			"submitValidation": map[string]any{"errors": []any{}, "atpError": atp},
+		},
+		"orderValueLimits": map[string]any{"minimumOrderValue": map[string]any{"amount": 45, "deadline": ClosingTime()}},
+	}}
+}
+
+func (f *Fake) confirm(vars map[string]any) map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.LastConfirmVars = vars
+	if f.ConfirmFails {
+		return map[string]any{"data": map[string]any{"checkoutConfirmOrderV4": map[string]any{"status": "FAILED", "errorMessage": "fake failure", "errors": []any{}}}}
+	}
+	f.submitted = true
+	return map[string]any{"data": map[string]any{"checkoutConfirmOrderV4": map[string]any{
+		"status": "SUCCESS", "errors": []any{}, "atpError": nil,
+		"data": map[string]any{"order": map[string]any{"id": 7777, "state": "SUBMITTED"}, "payments": []any{}},
+	}}}
 }
