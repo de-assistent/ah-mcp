@@ -225,3 +225,32 @@ func TestRedirectAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountMode(t *testing.T) {
+	acct := map[string]string{"AH_MCP_ACCOUNT_FILE": "/x/account.json", "AH_MCP_TOKEN_FILE": "/x/token", "AH_MCP_PORT": "8099"}
+	cfg, err := Load(env(acct), false)
+	if err != nil {
+		t.Fatalf("account mode needs no base URL, key or lists: %v", err)
+	}
+	if !cfg.AccountMode() || cfg.BaseURL != "http://127.0.0.1:8099" || cfg.SecretKey != nil {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+
+	bad := []struct {
+		name   string
+		env    map[string]string
+		remote bool
+		want   string
+	}{
+		{"no token file", map[string]string{"AH_MCP_ACCOUNT_FILE": "/x/a"}, false, "AH_MCP_TOKEN_FILE"},
+		{"public base URL", map[string]string{"AH_MCP_ACCOUNT_FILE": "/x/a", "AH_MCP_TOKEN_FILE": "/x/t", "AH_MCP_BASE_URL": "https://ah.example.com"}, false, "127.0.0.1"},
+		{"remote", map[string]string{"AH_MCP_ACCOUNT_FILE": "/x/a", "AH_MCP_TOKEN_FILE": "/x/t"}, true, "loopback"},
+		{"bind all", map[string]string{"AH_MCP_ACCOUNT_FILE": "/x/a", "AH_MCP_TOKEN_FILE": "/x/t", "AH_MCP_BIND": "0.0.0.0"}, false, "loopback"},
+		{"bad key still checked", map[string]string{"AH_MCP_ACCOUNT_FILE": "/x/a", "AH_MCP_TOKEN_FILE": "/x/t", "AH_MCP_SECRET_KEY": "short"}, false, "AH_MCP_SECRET_KEY"},
+	}
+	for _, c := range bad {
+		if _, err := Load(env(c.env), c.remote); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+}

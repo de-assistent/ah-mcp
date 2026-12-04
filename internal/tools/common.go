@@ -29,6 +29,9 @@ type Deps struct {
 	Logger           *slog.Logger
 	// Now is the clock (Europe/Amsterdam dates are derived from it).
 	Now func() time.Time
+	// NoSession is the message a tool returns when the request has no AH
+	// session. Account mode sets it to say how to sign in again.
+	NoSession string
 }
 
 func (d *Deps) now() time.Time {
@@ -68,7 +71,11 @@ type call struct {
 func (d *Deps) begin(ctx context.Context) (*call, *mcp.CallToolResult) {
 	sess, ok := session.From(ctx)
 	if !ok || sess.AHAccessToken == "" {
-		return nil, toolError(codeUpstream, "no authenticated session on this request", nil)
+		msg := d.NoSession
+		if msg == "" {
+			msg = "no authenticated session on this request"
+		}
+		return nil, toolError(codeUpstream, msg, nil)
 	}
 	return &call{ctx: ctx, sess: sess, c: d.AH.Client(sess), ns: cache.Member(sess.MemberID)}, nil
 }

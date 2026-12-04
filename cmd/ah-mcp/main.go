@@ -21,6 +21,7 @@ import (
 
 	"github.com/fedorov-xyz/ah-mcp/internal/util"
 
+	"github.com/fedorov-xyz/ah-mcp/internal/account"
 	"github.com/fedorov-xyz/ah-mcp/internal/ah"
 	"github.com/fedorov-xyz/ah-mcp/internal/ahlogin"
 	"github.com/fedorov-xyz/ah-mcp/internal/cache"
@@ -46,13 +47,16 @@ func run(args []string, getenv config.Getenv, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "healthcheck" {
 		return healthcheck(getenv, stderr)
 	}
+	if len(args) > 0 && args[0] == "login" {
+		return login(args[1:], getenv, stdout, stderr, openBrowser)
+	}
 
 	fs := flag.NewFlagSet("ah-mcp", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	showVersion := fs.Bool("version", false, "print version and exit")
 	remote := fs.Bool("remote", false, "listen on all interfaces (same as AH_REMOTE=true)")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: ah-mcp [--remote] [--version]\n       ah-mcp healthcheck\n\nConfiguration is read from AH_MCP_* environment variables; see README.md.\n")
+		fmt.Fprintf(stderr, "Usage: ah-mcp [--remote] [--version]\n       ah-mcp healthcheck\n       ah-mcp login [--port N] [--no-browser]   (account mode)\n\nConfiguration is read from AH_MCP_* environment variables; see README.md.\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -76,30 +80,42 @@ func run(args []string, getenv config.Getenv, stdout, stderr io.Writer) int {
 	logger := logx.New(stderr, cfg.LogLevel)
 	slog.SetDefault(logger)
 
-	startupWarnings(cfg, logger)
-
-	sealer, err := seal.New(cfg.SecretKey)
-	if err != nil {
-		fmt.Fprintf(stderr, "ah-mcp: %v\n", err)
-		return 1
-	}
 	ahAuth := ahlogin.New("", "", &http.Client{
 		Timeout:   30 * time.Second,
 		Transport: &ah.RetryTransport{Base: http.DefaultTransport},
 	})
-	as, err := oauth.New(oauth.Options{
-		BaseURL:         cfg.BaseURL,
-		SessionTTL:      cfg.SessionTTL,
-		EmailAllowed:    cfg.EmailAllowed,
-		RedirectAllowed: cfg.RedirectAllowed,
-		Sealer:          sealer,
-		AH:              ahAuth,
-		AHLoginBase:     ahAuth.LoginBase,
-		Logger:          logger,
-	})
-	if err != nil {
-		fmt.Fprintf(stderr, "ah-mcp: %v\n", err)
-		return 1
+	opts := server.Options{Config: cfg, Logger: logger}
+	if cfg.AccountMode() {
+		tok, err := account.ReadToken(cfg.TokenFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "ah-mcp: %v (create it with `ah-mcp login`)\n", err)
+			return 1
+		}
+		opts.Account, opts.Token = account.Open(cfg.AccountFile, ahAuth, nil), tok
+		if _, err := opts.Account.Session(context.Background()); err != nil {
+			logger.Warn("account mode: no usable Albert Heijn sign-in yet; run `ah-mcp login`", "err", err)
+		}
+	} else {
+		startupWarnings(cfg, logger)
+		sealer, err := seal.New(cfg.SecretKey)
+		if err != nil {
+			fmt.Fprintf(stderr, "ah-mcp: %v\n", err)
+			return 1
+		}
+		opts.OAuth, err = oauth.New(oauth.Options{
+			BaseURL:         cfg.BaseURL,
+			SessionTTL:      cfg.SessionTTL,
+			EmailAllowed:    cfg.EmailAllowed,
+			RedirectAllowed: cfg.RedirectAllowed,
+			Sealer:          sealer,
+			AH:              ahAuth,
+			AHLoginBase:     ahAuth.LoginBase,
+			Logger:          logger,
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "ah-mcp: %v\n", err)
+			return 1
+		}
 	}
 	deps := &tools.Deps{
 		AH:               ah.NewFactory(""),
@@ -110,7 +126,11 @@ func run(args []string, getenv config.Getenv, stdout, stderr io.Writer) int {
 		Started:          time.Now(),
 		Logger:           logger,
 	}
-	handler := server.New(server.Options{Config: cfg, OAuth: as, Tools: deps, Logger: logger})
+	if cfg.AccountMode() {
+		deps.NoSession = "Albert Heijn sign-in missing or expired; the household's admin must run `ah-mcp login` on the server"
+	}
+	opts.Tools = deps
+	handler := server.New(opts)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr(),
@@ -127,7 +147,7 @@ func run(args []string, getenv config.Getenv, stdout, stderr io.Writer) int {
 		return 1
 	}
 	logger.Info("ah-mcp started", "version", version, "commit", commit, "addr", ln.Addr().String(), "base_url", cfg.BaseURL,
-		"allowlist", cfg.AllowlistEnabled())
+		"allowlist", cfg.AllowlistEnabled(), "account_mode", cfg.AccountMode())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

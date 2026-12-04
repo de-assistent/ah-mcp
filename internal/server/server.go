@@ -5,6 +5,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -12,6 +15,7 @@ import (
 
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"github.com/fedorov-xyz/ah-mcp/internal/account"
 	"github.com/fedorov-xyz/ah-mcp/internal/ahlogin"
 	"github.com/fedorov-xyz/ah-mcp/internal/config"
 	"github.com/fedorov-xyz/ah-mcp/internal/oauth"
@@ -35,6 +39,17 @@ type Options struct {
 	Logger *slog.Logger
 	// Instructions are sent to MCP clients on initialize.
 	Instructions string
+
+	// Account and Token switch on account mode: /mcp accepts only Token as
+	// its bearer and acts for Account's one AH sign-in. OAuth is then nil
+	// and only /healthz and /mcp are served.
+	Account Account
+	Token   string
+}
+
+// Account is account mode's AH sign-in (implemented by *account.Store).
+type Account interface {
+	Session(ctx context.Context) (session.Session, error)
 }
 
 const defaultInstructions = "Albert Heijn (Dutch supermarket) tools. Key facts: without an active online order the shopping list and the cart are the same basket; " +
@@ -83,6 +98,12 @@ func New(o Options) http.Handler {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 
+	if o.Account != nil {
+		mux.Handle("/mcp", OriginCheck(cfg.AllowedOrigins, cfg.AllowAllOrigins, logger,
+			accountAuth(o.Token, o.Account, logger, streamable)))
+		return AccessLog(logger, securityHeaders(mux))
+	}
+
 	oauthMux := http.NewServeMux()
 	o.OAuth.Routes(oauthMux)
 	oauthLimiter := NewRateLimiter(oauthPerMinute, cfg.TrustedProxies)
@@ -123,6 +144,36 @@ func securityHeaders(next http.Handler) http.Handler {
 			if h.Get("Referrer-Policy") == "" {
 				h.Set("Referrer-Policy", "no-referrer")
 			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// accountAuth guards /mcp in account mode: the caller must send token as its
+// bearer (compared in constant time). The request then runs with the
+// account's AH session; without one (no sign-in yet, or AH revoked it) it
+// runs without, and every tool says to run `ah-mcp login`.
+func accountAuth(token string, acct Account, logger *slog.Logger, next http.Handler) http.Handler {
+	want := sha256.Sum256([]byte(token))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		scheme, got, found := strings.Cut(auth, " ")
+		gotSum := sha256.Sum256([]byte(strings.TrimSpace(got)))
+		if token == "" || !found || !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(gotSum[:], want[:]) != 1 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="ah-mcp"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		sess, err := acct.Session(r.Context())
+		switch {
+		case err == nil:
+		case errors.Is(err, account.ErrNotSaved):
+			logger.Error("AH tokens refreshed but not saved; they are lost on restart", "err", err)
+		default:
+			logger.Warn("no Albert Heijn sign-in for account mode", "err", err)
+		}
+		if sess.AHAccessToken != "" {
+			r = r.WithContext(session.With(r.Context(), sess))
 		}
 		next.ServeHTTP(w, r)
 	})
