@@ -160,6 +160,10 @@ func (s *Server) handleLoginProxy(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, ahlogin.LoginPath(), http.StatusFound)
 	case callbackPath:
+		if ahlogin.IsRouterFetch(r) {
+			ahlogin.DeclineRouterFetch(w)
+			return
+		}
 		s.setLoginCookie(w, "", -1)
 		s.handleCallback(w, r, sid)
 	case cancelPath:

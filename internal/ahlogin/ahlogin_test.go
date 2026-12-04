@@ -141,3 +141,64 @@ func TestSanitizeCookie(t *testing.T) {
 		t.Errorf("http: %q", got)
 	}
 }
+
+// A Next.js server action answers with x-action-redirect and a component
+// payload, and the app redirect may be JSON-escaped or URL-encoded.
+func TestProxyRewritesServerActionRedirect(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/x-component")
+		w.Header().Set("X-Action-Redirect", "appie://login-exit?code=C1;push")
+		_, _ = io.WriteString(w, `0:{"r":"appie://login-exit?code=C1","j":"appie:\/\/login-exit?code=C1","u":"appie%3A%2F%2Flogin-exit"}`)
+	}))
+	defer up.Close()
+	rec := httptest.NewRecorder()
+	proxyFor(t, up.URL).ServeHTTP(rec, httptest.NewRequest("POST", "/login", strings.NewReader("x")))
+	if got := rec.Header().Get("X-Action-Redirect"); got != testCallback+"?code=C1;push" {
+		t.Fatalf("x-action-redirect = %q", got)
+	}
+	b := rec.Body.String()
+	for _, want := range []string{
+		`"r":"` + testCallback + `?code=C1"`,
+		`"j":"` + strings.ReplaceAll(testCallback, "/", `\/`) + `?code=C1"`,
+		`"u":"` + url.QueryEscape(testCallback) + `"`,
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("body missing %q: %s", want, b)
+		}
+	}
+	if strings.Contains(b, "appie") {
+		t.Errorf("app redirect left: %s", b)
+	}
+}
+
+// What the page sends back to AH carries AH's own app redirect again.
+func TestProxyRestoresAppRedirectUpstream(t *testing.T) {
+	var gotQuery, gotBody string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+	}))
+	defer up.Close()
+	body := `["` + testCallback + `","` + strings.ReplaceAll(testCallback, "/", `\/`) + `"]`
+	req := httptest.NewRequest("POST", "/login?redirect_uri="+url.QueryEscape(testCallback), strings.NewReader(body))
+	req.Header.Set("Content-Type", "text/plain;charset=UTF-8")
+	proxyFor(t, up.URL).ServeHTTP(httptest.NewRecorder(), req)
+	if gotQuery != "redirect_uri="+url.QueryEscape(ahlogin.AppRedirect) {
+		t.Errorf("query = %q", gotQuery)
+	}
+	if want := `["appie://login-exit","appie:\/\/login-exit"]`; gotBody != want {
+		t.Errorf("body = %q, want %q", gotBody, want)
+	}
+}
+
+func TestRouterFetch(t *testing.T) {
+	r := httptest.NewRequest("GET", "/cb", nil)
+	if ahlogin.IsRouterFetch(r) {
+		t.Fatal("plain GET taken for a router fetch")
+	}
+	r.Header.Set("RSC", "1")
+	if !ahlogin.IsRouterFetch(r) {
+		t.Fatal("RSC fetch not recognised")
+	}
+}

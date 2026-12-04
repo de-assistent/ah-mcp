@@ -66,9 +66,18 @@ func NewProxy(target *url.URL, publicOrigin, callbackURL string, logger *slog.Lo
 			if ref := pr.In.Header.Get("Referer"); ref != "" {
 				pr.Out.Header.Set("Referer", strings.Replace(ref, publicOrigin, targetOrigin, 1))
 			}
+			// The page may send back a redirect URI we rewrote in an
+			// earlier response: AH must see its own app redirect again.
+			back := restoreForms(callbackURL)
+			pr.Out.URL.RawQuery = replaceForms(pr.Out.URL.RawQuery, back)
+			restoreRequestBody(pr.Out, back)
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			return rewriteResponse(resp, publicOrigin, callbackURL, targetOrigin, insecure)
+			if err := rewriteResponse(resp, publicOrigin, callbackURL, targetOrigin, insecure); err != nil {
+				return err
+			}
+			logAppRedirect(logger, resp)
+			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			logger.Warn("login proxy upstream error", "method", r.Method, "err", err)
@@ -80,6 +89,86 @@ func NewProxy(target *url.URL, publicOrigin, callbackURL string, logger *slog.Lo
 // LoginCookie names the cookie that ties a browser to a pending sign-in.
 // It is never forwarded to AH.
 const LoginCookie = "ahmcp_login"
+
+// redirectForms are the spellings of the app redirect a response may carry:
+// plain, with JSON-escaped slashes, and URL-encoded.
+func redirectForms(callbackURL string) [][2]string {
+	return [][2]string{
+		{AppRedirect, callbackURL},
+		{strings.ReplaceAll(AppRedirect, "/", `\/`), strings.ReplaceAll(callbackURL, "/", `\/`)},
+		{url.QueryEscape(AppRedirect), url.QueryEscape(callbackURL)},
+	}
+}
+
+// restoreForms is redirectForms the other way round.
+func restoreForms(callbackURL string) [][2]string {
+	f := redirectForms(callbackURL)
+	for i := range f {
+		f[i][0], f[i][1] = f[i][1], f[i][0]
+	}
+	return f
+}
+
+func replaceForms(s string, forms [][2]string) string {
+	for _, f := range forms {
+		s = strings.ReplaceAll(s, f[0], f[1])
+	}
+	return s
+}
+
+// isText reports whether a response or request body may be rewritten:
+// HTML, JavaScript, JSON, Next.js server-component payloads and other text.
+func isText(ct string) bool {
+	ct = strings.ToLower(ct)
+	return strings.HasPrefix(ct, "text/") || strings.Contains(ct, "javascript") || strings.Contains(ct, "json") ||
+		strings.Contains(ct, "x-component") || strings.Contains(ct, "x-www-form-urlencoded") || strings.HasPrefix(ct, "multipart/form-data")
+}
+
+// restoreRequestBody puts AH's own app redirect back in a text request body
+// (a form post or a Next.js server action) that carries our callback.
+func restoreRequestBody(out *http.Request, back [][2]string) {
+	if out.Body == nil || out.Body == http.NoBody || !isText(out.Header.Get("Content-Type")) {
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(out.Body, maxRewriteBody+1))
+	_ = out.Body.Close()
+	if err != nil || len(data) > maxRewriteBody {
+		out.Body = io.NopCloser(bytes.NewReader(nil))
+		out.ContentLength = 0
+		return
+	}
+	data = []byte(replaceForms(string(data), back))
+	out.Body = io.NopCloser(bytes.NewReader(data))
+	out.ContentLength = int64(len(data))
+	out.Header.Set("Content-Length", strconv.Itoa(len(data)))
+}
+
+// logAppRedirect logs, at debug level, where an AH response still names the
+// app (after rewriting), so a changed AH login flow can be found with
+// `ah-mcp login --debug`. Only header names and the path are logged, never
+// values: the app redirect carries the sign-in code.
+func logAppRedirect(logger *slog.Logger, resp *http.Response) {
+	if logger == nil || !logger.Enabled(resp.Request.Context(), slog.LevelDebug) {
+		return
+	}
+	var where []string
+	for k, vs := range resp.Header {
+		for _, v := range vs {
+			if strings.Contains(strings.ToLower(v), "appie:") {
+				where = append(where, "header "+k)
+			}
+		}
+	}
+	if isText(resp.Header.Get("Content-Type")) && resp.Body != nil {
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body = io.NopCloser(bytes.NewReader(data))
+		if bytes.Contains(bytes.ToLower(data), []byte("appie:")) {
+			where = append(where, "body")
+		}
+	}
+	logger.Debug("login proxy response", "method", resp.Request.Method, "path", resp.Request.URL.Path,
+		"status", resp.StatusCode, "content_type", resp.Header.Get("Content-Type"), "appie_left_in", strings.Join(where, ","))
+}
 
 // rewriteResponse intercepts AH login responses:
 //   - rewrites appie:// Location redirects to callbackURL
@@ -111,6 +200,17 @@ func rewriteResponse(resp *http.Response, publicOrigin, callbackURL, targetOrigi
 	resp.Header.Del("Strict-Transport-Security")
 	resp.Header.Del("X-Frame-Options")
 
+	// Other headers may carry the app redirect too, such as Next.js's
+	// x-action-redirect after a server action.
+	for k, vs := range resp.Header {
+		if k == "Location" || k == "Set-Cookie" {
+			continue
+		}
+		for i, v := range vs {
+			vs[i] = replaceForms(v, redirectForms(callbackURL))
+		}
+	}
+
 	if cookies := resp.Header.Values("Set-Cookie"); len(cookies) > 0 {
 		resp.Header.Del("Set-Cookie")
 		for _, c := range cookies {
@@ -121,15 +221,14 @@ func rewriteResponse(resp *http.Response, publicOrigin, callbackURL, targetOrigi
 	if appRedirect {
 		return nil
 	}
-	ct := resp.Header.Get("Content-Type")
-	if !strings.Contains(ct, "text/html") && !strings.Contains(ct, "javascript") && !strings.Contains(ct, "json") {
+	if !isText(resp.Header.Get("Content-Type")) {
 		return nil
 	}
 	body, err := readBody(resp)
 	if err != nil {
 		return err
 	}
-	body = bytes.ReplaceAll(body, []byte(AppRedirect), []byte(callbackURL))
+	body = []byte(replaceForms(string(body), redirectForms(callbackURL)))
 	body = bytes.ReplaceAll(body, []byte(targetOrigin), []byte(publicOrigin))
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	resp.ContentLength = int64(len(body))
@@ -178,4 +277,20 @@ func readBody(resp *http.Response) ([]byte, error) {
 		return nil, fmt.Errorf("login page response too large")
 	}
 	return data, nil
+}
+
+// IsRouterFetch reports whether r is a Next.js client-router fetch (the
+// AH login page following a redirect to our callback in the background).
+// Such a fetch must not spend the one-time sign-in code: the browser opens
+// the URL as a page right after.
+func IsRouterFetch(r *http.Request) bool {
+	return r.Header.Get("RSC") != "" || r.Header.Get("Next-Router-State-Tree") != ""
+}
+
+// DeclineRouterFetch answers a router fetch with a plain response, which
+// makes Next.js open the URL as a full page instead.
+func DeclineRouterFetch(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
 }

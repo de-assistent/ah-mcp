@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/fedorov-xyz/ah-mcp/internal/account"
@@ -48,6 +49,7 @@ func login(args []string, getenv config.Getenv, stdout, stderr io.Writer, browse
 	fs.SetOutput(stderr)
 	port := fs.Int("port", defaultLoginPort, "local port for the sign-in page")
 	noBrowser := fs.Bool("no-browser", false, "print the sign-in address instead of opening a browser")
+	debug := fs.Bool("debug", false, "log each relayed AH response (paths and content types, never values)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -65,7 +67,11 @@ func login(args []string, getenv config.Getenv, stdout, stderr io.Writer, browse
 			tokenFile = filepath.Join(dir, "ah-mcp", "token")
 		}
 	}
-	logger := logx.New(stderr, slog.LevelWarn)
+	level := slog.LevelWarn
+	if *debug {
+		level = slog.LevelDebug
+	}
+	logger := logx.New(stderr, level)
 
 	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
 	if err != nil {
@@ -87,8 +93,22 @@ func login(args []string, getenv config.Getenv, stdout, stderr io.Writer, browse
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, ahlogin.LoginPath(), http.StatusFound)
 	})
+	var (
+		mu       sync.Mutex
+		signedIn *ahlogin.Member
+	)
 	mux.HandleFunc("GET "+loginCallbackPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if ahlogin.IsRouterFetch(r) {
+			ahlogin.DeclineRouterFetch(w)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if signedIn != nil { // a second visit: the code is spent already
+			loginPage(w, http.StatusOK, "Signed in", "ah-mcp now acts for "+signedIn.Email+". You can close this window.")
+			return
+		}
 		m, err := finishLogin(r.Context(), ahAuth, r.URL.Query().Get("code"), accountFile)
 		if err != nil {
 			loginPage(w, http.StatusBadGateway, "Sign-in failed", "Sign-in failed: "+err.Error()+". Run ah-mcp login again.")
@@ -98,6 +118,7 @@ func login(args []string, getenv config.Getenv, stdout, stderr io.Writer, browse
 			}
 			return
 		}
+		signedIn = &m
 		loginPage(w, http.StatusOK, "Signed in", "ah-mcp now acts for "+m.Email+". You can close this window.")
 		select {
 		case done <- m:

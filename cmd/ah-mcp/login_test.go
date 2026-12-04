@@ -28,6 +28,14 @@ func TestLoginSavesTheAccountAndCreatesTheToken(t *testing.T) {
 	page := make(chan string, 1)
 	browse := func(u string) error {
 		go func() {
+			// The AH page's router first fetches the callback in the
+			// background; that must not spend the code.
+			cb := strings.Replace(u, loginStartPath, loginCallbackPath, 1) + "?code=" + fakeah.LoginCode
+			rq, _ := http.NewRequest("GET", cb, nil)
+			rq.Header.Set("RSC", "1")
+			if resp, err := http.DefaultClient.Do(rq); err == nil {
+				resp.Body.Close()
+			}
 			jar, _ := cookiejar.New(nil)
 			resp, err := (&http.Client{Jar: jar}).Get(u) // start → AH login → callback
 			if err != nil {
@@ -46,6 +54,9 @@ func TestLoginSavesTheAccountAndCreatesTheToken(t *testing.T) {
 	}
 	if p := <-page; !strings.Contains(p, "Signed in") || !strings.Contains(p, "test.user@example.com") {
 		t.Fatalf("page: %s", p)
+	}
+	if f.ExchangeCalls.Load() != 1 {
+		t.Fatalf("exchanges = %d", f.ExchangeCalls.Load())
 	}
 	if st, err := os.Stat(acct); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("account file: %v", err)
