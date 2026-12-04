@@ -24,7 +24,7 @@ const (
 const cartNote = "The cart is the ACTIVE ONLINE ORDER if one exists (a delivery/pickup slot was chosen in the AH app), otherwise it is the shopping-list basket — " +
 	"in that case cart and shopping list are the same data, so do not add items through both. The response field mode says which one was used. " +
 	"In active_order mode, order_status=draft means a slot is chosen but the order is not placed yet (edit it freely, like in the app); " +
-	"order_status=scheduled means the order was placed — edits change what is delivered and paid. This server cannot check out or place orders."
+	"order_status=scheduled means the order was placed and reopened for changes — edits change what is delivered and paid. " + reopenNote
 
 type cartItem struct {
 	ProductID int     `json:"product_id"`
@@ -189,7 +189,14 @@ func (d *Deps) getCartTool() server.ServerTool {
 			return fail, nil
 		}
 		v := s.view()
-		return ok(fmt.Sprintf("Cart (%s): %d item(s), total €%.2f.", s.mode, len(s.items), v["totals"].(map[string]float64)["total"]), v), nil
+		summary := fmt.Sprintf("Cart (%s): %d item(s), total €%.2f.", s.mode, len(s.items), v["totals"].(map[string]float64)["total"])
+		if s.mode == modeList {
+			d.withPlacedOrders(c, v)
+			if _, has := v["placed_orders"]; has {
+				summary += " A placed order exists (placed_orders); see the note."
+			}
+		}
+		return ok(summary, v), nil
 	}}
 }
 
@@ -274,7 +281,14 @@ func (d *Deps) updateCartItemTool() server.ServerTool {
 		v := after.view()
 		v["updated"] = map[string]int{"product_id": a.ProductID, "previous_quantity": current, "quantity": qty}
 		v["near_duplicates"] = nearDuplicates(after.items, a.ProductID)
-		return ok(fmt.Sprintf("Product %d set to %d in the cart (%s).", a.ProductID, qty, after.mode), v), nil
+		summary := fmt.Sprintf("Product %d set to %d in the cart (%s).", a.ProductID, qty, after.mode)
+		if after.mode == modeList {
+			d.withPlacedOrders(c, v)
+			if _, has := v["placed_orders"]; has {
+				summary += " This changed the shopping list, NOT the placed order; see the note."
+			}
+		}
+		return ok(summary, v), nil
 	}}
 }
 

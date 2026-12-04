@@ -47,15 +47,16 @@ HTTP only**, and keeps **no persistent state**.
 
 ## What it is / is not
 
-**It is** an MCP server with 27 tools, an in-house OAuth 2.1 authorization
+**It is** an MCP server with 29 tools, an in-house OAuth 2.1 authorization
 server (with an Albert Heijn login proxy), and nothing else: one binary, one port.
 
 **It is not** a shopping robot that books slots or pays. Out of scope, by design:
 
-- delivery slots, order creation, explicit reopen/revert of a placed order,
-  and any payment other than at delivery (no iDEAL, no stored cards). Placing
-  an existing active order is in scope in this fork: see
-  [Placing an order](#placing-an-order);
+- delivery slots, order creation, and any payment other than at delivery (no
+  iDEAL, no stored cards). Placing an existing active order and changing a
+  placed one are in scope in this fork: see
+  [Placing an order](#placing-an-order) and
+  [Changing a placed order](#changing-a-placed-order);
 - activating personal bonus (Bonus Box) offers — they are listed read-only;
 - product comparison or web reviews (agents do that themselves);
 - favourite lists, checking/unchecking list items;
@@ -334,6 +335,8 @@ are HTTP 401/403.
 | `ah_find_duplicates` | read | Near-duplicates in `scope=list\|cart\|order` (`order_id` for `order`). |
 | `ah_checkout_preview` | read | The active order as it would be placed, paid at delivery: slot, closing time, items, totals, problems, `ready`, `preview_token`. |
 | `ah_checkout_confirm` | destructive | Places the active order, paid at delivery: `preview_token` from the preview the user agreed to and `confirm="yes"`; refuses if anything changed. |
+| `ah_reopen_order` | write | Opens a placed order (such as a delivery-bundle order) for changes, like *Wijzigen* in the app: it becomes the active order, which the cart tools then edit. Place it again with the checkout tools. |
+| `ah_revert_order` | destructive | Drops the unconfirmed changes of a reopened order (*Wijzigingen annuleren*); `confirm="yes"`, otherwise a preview. |
 | `ah_frequent_items` | read | Most-ordered products over `max_orders` (default 25, max 100) recent orders. |
 | `ah_purchase_history` | read | `days` (default 90): receipts + delivered orders merged per product (POS ids mapped to webshop ids); `by_month` gives purchases and spend per month (totals = what was paid, and match `by_month`); a `coverage` block says how much of the window the per-product stats cover (detail fetching is capped at 200 receipts / 100 orders). |
 | `ah_get_orders` | read | `scope=upcoming\|past`, `limit`. |
@@ -385,6 +388,25 @@ A test checks this table against the tool registry.
 - **Container:** distroless `nonroot`, `read_only: true`, `tmpfs: /tmp`, no volume.
 - The bare binary binds `127.0.0.1` by default.
 
+### Changing a placed order
+
+A placed order (`SUBMITTED`, such as the order of a delivery bundle) is not
+the active order: AH's basket is then the shopping list, so the cart tools
+edit the list and `ah_get_cart` used to answer "no active order". In this
+fork the cart and list tools add `placed_orders` and a note when that
+happens, and two tools follow the app's *Wijzigen* flow:
+
+- `ah_reopen_order` (write, not destructive, idempotent) calls
+  `orderReopen(id)` on the only modifiable placed order, or on `order_id`.
+  The order becomes the active order (`REOPENED`), so the cart tools edit it,
+  with `confirm="yes"` like any placed order. Then `ah_checkout_preview` and
+  `ah_checkout_confirm` place it again, before the closing time.
+- `ah_revert_order` (destructive, `confirm="yes"`) calls `orderRevert(id)`:
+  the changes are dropped and the placed version stands.
+
+Which version AH delivers when a reopened order is not confirmed again is not
+known; the tools therefore always lead to a confirm or a revert.
+
 ## Known gaps
 
 Verified with a real Albert Heijn account on 2026-10-01: the sign-in flow
@@ -401,6 +423,9 @@ page and personal bonus status. Still marked `// UNVERIFIED`:
   `orderInfo` fields from the payload www.ah.nl sends (both 2026-12-04); the
   preview query is the website's, with channel `IOS` (validated, not run on a
   real order). Not yet run against a real order.
+- **Changing a placed order** (`internal/ah/reopen.go`): `orderReopen` and
+  `orderRevert` come from appie-go, whose integration test runs them against
+  the real API; not yet run by this server on a real order.
 - **Next week's bonus group query** (`internal/ah/bonus.go`, period-aware query
   from bramboe/ah-mcp@46b85bc): next week was not yet published.
 - **Claude web and mobile apps**: the custom-connector flow (needs a public

@@ -26,6 +26,7 @@ transport code was rewritten rather than copied.
 |---|---|---|
 | `internal/ahlogin/proxy.go` | Jelle7/ah-mcp `auth.go` @ `9ee1336`, appie-go `login.go` @ `65f41ab` | Reverse proxy, `appie://login-exit` rewrite, cookie sanitising, body rewriting. Served from the root of the main port, selected per sign-in by a one-time cookie (a path prefix breaks AH's Next.js login app). |
 | `internal/ah/products.go` | appie-go `products.go` @ `65f41ab` | Search and product detail decoded with the bonus fields appie-go drops (`discountLabels`, bonus period, promotion type). |
+| `internal/ah/reopen.go` | appie-go `order.go` @ `65f41ab` | `orderReopen` / `orderRevert` mutations (own operation names, no client-side order state). |
 | `internal/ah/details.go` | appie-go `order.go`, `receipts.go` @ `65f41ab` | Order details decoded with the delivery date kept; receipt list paged past the first 100. |
 | `internal/ahlogin/ahlogin.go` | appie-go `auth.go` / `client.go` @ `65f41ab` | `exchangeCode` / refresh request shapes (via exported `DoRequest`), `clientIDForSite("nl")` constant. Short, not marked as adapted code. |
 | `internal/server/middleware.go` | Jelle7/ah-mcp `main.go` @ `9ee1336` | `allowedOrigins` / `originMiddleware`. |

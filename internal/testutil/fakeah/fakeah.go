@@ -79,15 +79,23 @@ type Fake struct {
 	ExchangeCalls atomic.Int64
 	RefreshCalls  atomic.Int64
 
-	mu             sync.Mutex
-	seq            int
-	access         map[string]bool
-	refresh        string
-	list           []ListItem
-	notes          []Note
-	activeOrder    bool
-	draftOrder     bool
-	submitted      bool
+	mu          sync.Mutex
+	seq         int
+	access      map[string]bool
+	refresh     string
+	list        []ListItem
+	notes       []Note
+	activeOrder bool
+	draftOrder  bool
+	submitted   bool
+	// placedOnly: a placed order (like a delivery-bundle order) that is not
+	// the active order: listed among the open fulfillments, not in the
+	// basket. orderReopen makes it active (REOPENED), keeping a snapshot
+	// that orderRevert restores.
+	placedOnly bool
+	snapshot   map[int]int
+	// ReopenRefused makes orderReopen answer FAILED.
+	ReopenRefused  bool
 	order          map[int]int
 	ops            map[string]int
 	orderPuts      []map[string]int
@@ -148,11 +156,60 @@ func (f *Fake) SetDraftOrder(items map[int]int) {
 func (f *Fake) SetActiveOrder(active bool, items map[int]int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.activeOrder, f.draftOrder, f.submitted = active, false, false
+	f.activeOrder, f.draftOrder, f.submitted, f.placedOnly, f.snapshot = active, false, false, false, nil
 	f.order = map[int]int{}
 	for k, v := range items {
 		f.order[k] = v
 	}
+}
+
+// SetPlacedOrder makes a placed order (SUBMITTED) that is not the active
+// order, like the real delivery-bundle order: the basket is the shopping
+// list, the order is only among the open fulfillments.
+func (f *Fake) SetPlacedOrder(items map[int]int) {
+	f.SetActiveOrder(false, items)
+	f.mu.Lock()
+	f.placedOnly = true
+	f.mu.Unlock()
+}
+
+// State returns the fake order's state as the API would report it, or
+// "PLACED" for a placed order that is not active, or "" for none.
+func (f *Fake) State() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.placedOnly:
+		return "PLACED"
+	case f.activeOrder:
+		return f.stateLocked()
+	}
+	return ""
+}
+
+func (f *Fake) reopen(vars map[string]any) map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ReopenRefused || !f.placedOnly || int(util.ToFloat(vars["id"])) != 7777 {
+		return map[string]any{"data": map[string]any{"orderReopen": map[string]any{"status": "FAILED", "errorMessage": "order 7777 of Test User cannot be reopened"}}}
+	}
+	f.snapshot = map[int]int{}
+	for k, v := range f.order {
+		f.snapshot[k] = v
+	}
+	f.placedOnly, f.activeOrder, f.submitted = false, true, false
+	return map[string]any{"data": map[string]any{"orderReopen": map[string]any{"status": "SUCCESS", "errorMessage": nil}}}
+}
+
+func (f *Fake) revert(vars map[string]any) map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.snapshot == nil || !f.activeOrder || int(util.ToFloat(vars["id"])) != 7777 {
+		return map[string]any{"data": map[string]any{"orderRevert": map[string]any{"status": "FAILED", "errorMessage": "nothing to revert"}}}
+	}
+	f.order, f.snapshot = f.snapshot, nil
+	f.placedOnly, f.activeOrder, f.submitted = true, false, false
+	return map[string]any{"data": map[string]any{"orderRevert": map[string]any{"status": "SUCCESS", "errorMessage": nil}}}
 }
 
 // Ops returns how often each operation was called.
@@ -395,6 +452,12 @@ func (f *Fake) serveGraphQL(w http.ResponseWriter, r *http.Request) {
 		f.op("basket_update")
 		f.mutateBasket(req.Variables, false)
 		writeJSON(w, 200, map[string]any{"data": map[string]any{"basketItemsUpdate": map[string]any{"status": "SUCCESS", "result": f.basketJSON()}}})
+	case strings.Contains(q, "MCPOrderReopen"):
+		f.op("order_reopen")
+		writeJSON(w, 200, f.reopen(req.Variables))
+	case strings.Contains(q, "MCPOrderRevert"):
+		f.op("order_revert")
+		writeJSON(w, 200, f.revert(req.Variables))
 	case strings.Contains(q, "MCPCheckoutConfirm"):
 		f.op("checkout_confirm")
 		writeJSON(w, 200, f.confirm(req.Variables))
@@ -523,7 +586,7 @@ func (f *Fake) openFulfillments() map[string]any {
 		result = append(result, map[string]any{"orderId": 9200, "statusDescription": "Afgehaald", "shoppingType": "PICKUP",
 			"totalPrice": map[string]any{"totalPrice": map[string]any{"amount": 8.0}}, "delivery": map[string]any{}})
 	}
-	if f.activeOrder && !f.draftOrder {
+	if (f.activeOrder && !f.draftOrder) || f.placedOnly {
 		result = append(result, map[string]any{"orderId": 7777, "statusDescription": "Wijzigbaar", "shoppingType": "DELIVERY",
 			"modifiable": true, "totalPrice": map[string]any{"totalPrice": map[string]any{"amount": 10.0}},
 			"delivery": map[string]any{"status": "OPEN", "slot": map[string]any{"date": time.Now().AddDate(0, 0, 2).Format("2006-01-02"),
@@ -713,6 +776,9 @@ func (f *Fake) confirm(vars map[string]any) map[string]any {
 		return map[string]any{"data": map[string]any{"checkoutConfirmOrderV4": map[string]any{"status": "FAILED", "errorMessage": "fake failure", "errors": []any{}}}}
 	}
 	f.submitted = true
+	if f.snapshot != nil { // reopened from placed: placed again, no longer active
+		f.snapshot, f.activeOrder, f.placedOnly, f.submitted = nil, false, true, false
+	}
 	return map[string]any{"data": map[string]any{"checkoutConfirmOrderV4": map[string]any{
 		"status": "SUCCESS", "errors": []any{}, "atpError": nil,
 		"data": map[string]any{"order": map[string]any{"id": 7777, "state": "SUBMITTED"}, "payments": []any{}},
