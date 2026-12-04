@@ -7,7 +7,15 @@ and **signs in with their own Albert Heijn account via OAuth**. Agents can then:
 - search the AH assortment and look up products, stores and last-chance bargains;
 - manage the shopping list (basket) and, if one exists, the active online order;
 - check bonus offers against the user's buying habits for a cheaper basket;
-- read orders, receipts, purchase history and savings.
+- read orders, receipts, purchase history and savings;
+- **place the active order, paid at delivery** (this fork, see below).
+
+> **This is the De Assistent fork** of
+> [fedorov-xyz/ah-mcp](https://github.com/fedorov-xyz/ah-mcp). It adds two
+> tools, `ah_checkout_preview` and `ah_checkout_confirm`, so an agent can
+> place an order that already has a delivery slot (for example from a
+> delivery bundle), always with payment at delivery. Everything else is
+> upstream.
 
 It runs on your own infrastructure (Docker or Kubernetes), speaks **MCP Streamable
 HTTP only**, and keeps **no persistent state**.
@@ -40,12 +48,15 @@ HTTP only**, and keeps **no persistent state**.
 
 ## What it is / is not
 
-**It is** an MCP server with 25 tools, an in-house OAuth 2.1 authorization
+**It is** an MCP server with 27 tools, an in-house OAuth 2.1 authorization
 server (with an Albert Heijn login proxy), and nothing else: one binary, one port.
 
-**It is not** a shopping robot that checks out. Out of scope, by design:
+**It is not** a shopping robot that books slots or pays. Out of scope, by design:
 
-- delivery slots, checkout, order creation, or reopening/editing a placed order;
+- delivery slots, order creation, explicit reopen/revert of a placed order,
+  and any payment other than at delivery (no iDEAL, no stored cards). Placing
+  an existing active order is in scope in this fork: see
+  [Placing an order](#placing-an-order);
 - activating personal bonus (Bonus Box) offers — they are listed read-only;
 - product comparison or web reviews (agents do that themselves);
 - favourite lists, checking/unchecking list items;
@@ -308,7 +319,33 @@ AH app.**
   and free-text notes are rejected.
 - `ah_shopping_list_to_cart` only works with an active order; otherwise it
   returns `no_active_order` ("create an order/slot in the AH app first"). No
-  checkout or slot mutation exists in this server.
+  slot mutation exists in this server.
+
+### Placing an order
+
+An order with a slot moves through `NEW` (draft), `SUBMITTED` (placed) and
+`REOPENED` (placed, then edited: AH wants it confirmed again). The website
+confirms with a preview and a submit; this fork does the same through the
+mobile GraphQL API:
+
+- `ah_checkout_preview` (read) runs the website's `ConfirmOrderData` query
+  with channel `IOS` and payment method `PAY_AT_DELIVERY`: slot, closing
+  time, items, totals with deposits and stamps, the amount to pay at the
+  door, AH's validation problems and products out of stock or over the order
+  limit. The delivery address is not requested. It returns `ready` and a
+  `preview_token`, a hash of the order id, lines and quantities, the amount
+  and the closing time.
+- `ah_checkout_confirm` (destructive, not idempotent) loads the order again
+  and calls `checkoutConfirmOrderV4(orderId, orderInfo: {channel: IOS,
+  orderLastModified: <the order's lastUserChangeTime>, paymentMethod:
+  PAY_AT_DELIVERY})` only when the token still
+  matches, AH reports no problems, the closing time has not passed, the order
+  is not already placed, and `confirm="yes"`. A changed order gives
+  `confirm_required` with a new preview. A payment step (redirect or poll) in
+  AH's answer is reported as an error: finish in the AH app.
+- Paying at delivery means placing the order moves no money: the driver
+  takes a card payment at the door. AH says this option will go away in
+  time; then this tool stops working rather than choosing another method.
 
 ## Tool catalogue
 
@@ -344,6 +381,8 @@ are HTTP 401/403.
 | `ah_clear_cart` | destructive | Needs `confirm="yes"`; in `shopping_list` mode identical to `ah_clear_shopping_list`. |
 | `ah_shopping_list_to_cart` | write | Unchecked list products into the active order (never lowers quantities); `no_active_order` otherwise; skipped notes listed; needs `confirm="yes"` for a placed order. |
 | `ah_find_duplicates` | read | Near-duplicates in `scope=list\|cart\|order` (`order_id` for `order`). |
+| `ah_checkout_preview` | read | The active order as it would be placed, paid at delivery: slot, closing time, items, totals, problems, `ready`, `preview_token`. |
+| `ah_checkout_confirm` | destructive | Places the active order, paid at delivery: `preview_token` from the preview the user agreed to and `confirm="yes"`; refuses if anything changed. |
 | `ah_frequent_items` | read | Most-ordered products over `max_orders` (default 25, max 100) recent orders. |
 | `ah_purchase_history` | read | `days` (default 90): receipts + delivered orders merged per product (POS ids mapped to webshop ids); `by_month` gives purchases and spend per month (totals = what was paid, and match `by_month`); a `coverage` block says how much of the window the per-product stats cover (detail fetching is capped at 200 receipts / 100 orders). |
 | `ah_get_orders` | read | `scope=upcoming\|past`, `limit`. |
@@ -413,7 +452,9 @@ Verified with a real Albert Heijn account on 2026-10-01: the sign-in flow
 (login proxy, hCaptcha, 2FA, callback, tokens, MCP connect from Claude Code),
 all read tools, the shopping-list writes (`basketItemsAdd`,
 `basketItemsUpdate`, notes `PATCH`), past orders, receipt paging, the bonus
-page and personal bonus status. Still marked `// UNVERIFIED`:
+page and personal bonus status, and placing an order paid at delivery
+(`ah_checkout_preview` and `ah_checkout_confirm`, on a real reopened order on
+2026-12-05). Still marked `// UNVERIFIED`:
 
 - **Active-order detection and active-order writes** (`internal/ah/basket.go`
   heuristic; appie-go's order `PUT`): no delivery slot was booked during

@@ -2,7 +2,7 @@ package tools
 
 import "github.com/mark3labs/mcp-go/server"
 
-// All returns every tool, in catalogue order. Exactly these 25 tools are
+// All returns every tool, in catalogue order. Exactly these 27 tools are
 // exposed; there are no hidden or stub tools.
 func (d *Deps) All() []server.ServerTool {
 	return []server.ServerTool{
@@ -31,6 +31,9 @@ func (d *Deps) All() []server.ServerTool {
 		d.clearCartTool(),
 		d.shoppingListToCartTool(),
 		d.findDuplicatesTool(),
+		// Checkout
+		d.checkoutPreviewTool(),
+		d.checkoutConfirmTool(),
 		// History
 		d.frequentItemsTool(),
 		d.purchaseHistoryTool(),

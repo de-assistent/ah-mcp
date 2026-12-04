@@ -126,10 +126,11 @@ var expectedTools = []string{
 	"ah_bonus_offers", "ah_bonus_group", "ah_personal_bonus", "ah_bonus_for_habits", "ah_savings_summary",
 	"ah_get_shopping_list", "ah_add_to_shopping_list", "ah_remove_from_shopping_list", "ah_clear_shopping_list",
 	"ah_get_cart", "ah_update_cart_item", "ah_clear_cart", "ah_shopping_list_to_cart", "ah_find_duplicates",
+	"ah_checkout_preview", "ah_checkout_confirm",
 	"ah_frequent_items", "ah_purchase_history", "ah_get_orders", "ah_get_order_details", "ah_get_receipts",
 }
 
-func TestRegistryIsExactlyThe25Tools(t *testing.T) {
+func TestRegistryIsExactlyThe27Tools(t *testing.T) {
 	h := newHarness(t)
 	var names []string
 	numeric := map[string]bool{"limit": true, "product_id": true, "quantity": true, "max_price": true, "days": true,
@@ -165,7 +166,7 @@ func TestRegistryIsExactlyThe25Tools(t *testing.T) {
 	if fmt.Sprint(names) != fmt.Sprint(expectedTools) {
 		t.Fatalf("tools =\n%v\nwant\n%v", names, expectedTools)
 	}
-	for _, name := range []string{"ah_clear_shopping_list", "ah_clear_cart", "ah_update_cart_item", "ah_remove_from_shopping_list"} {
+	for _, name := range []string{"ah_clear_shopping_list", "ah_clear_cart", "ah_update_cart_item", "ah_remove_from_shopping_list", "ah_checkout_confirm"} {
 		if !*h.tool(name).Annotations.DestructiveHint {
 			t.Errorf("%s must be marked destructive", name)
 		}

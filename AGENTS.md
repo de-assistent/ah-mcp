@@ -41,10 +41,13 @@ scripts/smoke.sh http://localhost:3000   # against a running instance
    `internal/util` for an existing one.
 2. **Exactly the tools in `register.go`.** No stubs, no hidden tools. The
    README tool catalogue is checked against the registry by a test.
-3. **Out of scope stays out:** checkout, delivery slots, order creation,
-   order reopen/revert (`ReopenOrder`/`RevertOrder` must stay unreachable —
+3. **Out of scope stays out:** delivery slots, order creation, payment other
+   than at delivery, order reopen/revert (`ReopenOrder`/`RevertOrder` must stay unreachable —
    a test scans the source), Bonus Box activation, favourite lists, SSE/stdio,
-   static bearer tokens, Belgium.
+   static bearer tokens, Belgium. Placing an existing active order is in
+   scope in this fork, only through `ah_checkout_confirm`: paid at delivery,
+   bound to a `preview_token`, never retried, and refused when anything
+   changed since the preview.
 4. **Destructive tools** require `confirm="yes"` and return
    `confirm_required` with a preview otherwise. In `active_order` mode, edits
    of a placed order (`order_status: scheduled` — in the upcoming
