@@ -1,5 +1,8 @@
 # Releasing ah-mcp
 
+> This is upstream's process (fedorov-xyz/ah-mcp). This fork publishes no
+> releases or images; build it from the checkout.
+
 Releases are **manual only**. Pushing to `master` runs CI but never publishes
 anything. Publishing is done by `.github/workflows/release.yml`, which:
 

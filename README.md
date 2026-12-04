@@ -2,29 +2,50 @@
 
 A self-hostable **Albert Heijn MCP server** for AI agents. Each person connects
 their MCP client (Claude Code, Cursor, Claude Desktop, claude.ai web and mobile)
-and **signs in with their own Albert Heijn account via OAuth**. Agents can then:
+and **signs in with their own Albert Heijn account via OAuth**, or, in
+[account mode](#account-mode-one-account-behind-a-relay), a household shares one
+account behind a static token. Agents can then:
 
 - search the AH assortment and look up products, stores and last-chance bargains;
 - manage the shopping list (basket) and, if one exists, the active online order;
 - check bonus offers against the user's buying habits for a cheaper basket;
 - read orders, receipts, purchase history and savings;
-- **place the active order, paid at delivery** (this fork, see below).
+- **place the active order, paid at delivery**, and **change an order that is
+  already placed** (this fork, see below).
 
-> **This is the De Assistent fork** of
-> [fedorov-xyz/ah-mcp](https://github.com/fedorov-xyz/ah-mcp). It adds two
-> tools, `ah_checkout_preview` and `ah_checkout_confirm`, so an agent can
-> place an order that already has a delivery slot (for example from a
-> delivery bundle), always with payment at delivery. Everything else is
-> upstream.
+> **This is a modified fork** of
+> [fedorov-xyz/ah-mcp](https://github.com/fedorov-xyz/ah-mcp), made for the
+> household assistant [De Assistent](https://github.com/de-assistent) and
+> changed since 2026-12-04. Its changes:
+>
+> - [Placing an order](#placing-an-order): `ah_checkout_preview` and
+>   `ah_checkout_confirm`, always paid at delivery;
+> - [Changing a placed order](#changing-a-placed-order): `ah_reopen_order` and
+>   `ah_revert_order`, and `placed_orders` in the cart and list tools;
+> - [Account mode](#account-mode-one-account-behind-a-relay): one AH account
+>   behind a static bearer token on loopback, with `ah-mcp login`;
+> - safer sign-in: a consent cookie for the start link, `AH_MCP_REDIRECT_HOSTS`,
+>   and both allowlists required on a public base URL
+>   ([Security model](#security-model));
+> - the login proxy rewrites AH's `appie://` redirect in every header and body
+>   form AH sends;
+> - every tool says `openWorldHint=false` ([Tool catalogue](#tool-catalogue));
+> - `docker-compose.yml` builds from the checkout, and `ah_server_info` reports
+>   the auth mode and where the source is.
+>
+> Everything else is upstream.
 
-It runs on your own infrastructure (Docker or Kubernetes), speaks **MCP Streamable
-HTTP only**, and keeps **no persistent state**.
+It runs on your own infrastructure (Docker, Kubernetes or a Mac), speaks **MCP
+Streamable HTTP only**, and in OAuth mode keeps **no persistent state** (account
+mode keeps two files: the AH sign-in and the bearer token).
 
 > **License: AGPL-3.0-or-later.** ah-mcp builds on
 > [gwillem/appie-go](https://github.com/gwillem/appie-go) (AGPL-3.0) and adapts
 > code from several AGPL forks (see [UPSTREAM.md](UPSTREAM.md)). If you run a
 > **modified** version as a network service, AGPL §13 requires you to offer its
-> users the corresponding source code.
+> users the corresponding source code. This fork is such a modified version: its
+> source is this repository, and `ah_server_info` names it. If you change it
+> further and run it for others, publish your changes too.
 
 ## Contents
 
@@ -48,10 +69,11 @@ HTTP only**, and keeps **no persistent state**.
 
 ## What it is / is not
 
-**It is** an MCP server with 29 tools, an in-house OAuth 2.1 authorization
-server (with an Albert Heijn login proxy), and nothing else: one binary, one port.
+**It is** an MCP server with 29 tools and an in-house OAuth 2.1 authorization
+server (with an Albert Heijn login proxy), or in account mode one shared AH
+account, and nothing else: one binary, one port.
 
-**It is not** a shopping robot that books slots or pays. Out of scope, by design:
+**It is not** a shopping robot that books slots or pays online. Out of scope, by design:
 
 - delivery slots, order creation, and any payment other than at delivery (no
   iDEAL, no stored cards). Placing an existing active order and changing a
@@ -70,7 +92,7 @@ server (with an Albert Heijn login proxy), and nothing else: one binary, one por
 You need a host with Docker and a DNS name pointing at it (e.g. `ah-mcp.example.com`).
 
 ```sh
-git clone https://github.com/fedorov-xyz/ah-mcp && cd ah-mcp
+git clone https://github.com/nduijvelshoff/ah-mcp && cd ah-mcp
 cp .env.example .env
 # Generate the sealing key and set your public URL:
 sed -i.bak "s|^AH_MCP_SECRET_KEY=.*|AH_MCP_SECRET_KEY=$(openssl rand -base64 32)|" .env
@@ -108,8 +130,11 @@ hCaptcha that rejects the host `localhost`, so the "Inloggen" button never
 becomes active. (`localhost` is accepted by the config, and the server warns
 at startup.)
 
-The upstream image is `ghcr.io/fedorov-xyz/ah-mcp` (linux/amd64, linux/arm64); it does not contain this fork's changes, so `docker-compose.yml` builds from the checkout (`pull_policy: build`). Releases
-are described in [RELEASING.md](RELEASING.md).
+The upstream image is `ghcr.io/fedorov-xyz/ah-mcp` (linux/amd64, linux/arm64);
+it does not contain this fork's changes, so `docker-compose.yml` builds from the
+checkout (`pull_policy: build`). This fork publishes no releases or images:
+build it yourself (`go build ./cmd/ah-mcp`). [RELEASING.md](RELEASING.md)
+describes upstream's release process.
 
 ## Connecting MCP clients
 
@@ -165,9 +190,15 @@ The De Assistent plugin then points at that port and reads the same token
 file through the relay:
 
 ```json
-{"id":"ah","transport":{"type":"relay","relay":"<relay>","route":"ah","url":"http://127.0.0.1:8791","path":"/mcp","timeout":60},
- "auth":{"type":"token","token":"{file:~/Library/Application Support/ah-mcp/token}"}}
+{"id":"ah","name":"Albert Heijn",
+ "transport":{"type":"relay","relay":"<relay>","route":"ah","url":"http://127.0.0.1:8791","path":"/mcp","timeout":60},
+ "auth":{"type":"token","token":"{file:~/Library/Application Support/ah-mcp/token}"},
+ "orders":true}
 ```
+
+`"orders": true` (De Assistent core 0.33.0 or later) lets the assistant place or
+change the order through these tools, only after it showed the checkout
+preview and the person said yes; without it the assistant refuses to order.
 
 **Trade-off:** everyone with access to the assistant acts as the one AH
 account holder (search, list, order, and placing the order). Use OAuth mode
@@ -348,6 +379,25 @@ mobile GraphQL API:
   takes a card payment at the door. AH says this option will go away in
   time; then this tool stops working rather than choosing another method.
 
+### Changing a placed order
+
+A placed order (`SUBMITTED`, such as the order of a delivery bundle) is not
+the active order: AH's basket is then the shopping list, so the cart tools
+edit the list and `ah_get_cart` used to answer "no active order". In this
+fork the cart and list tools add `placed_orders` and a note when that
+happens, and two tools follow the app's *Wijzigen* flow:
+
+- `ah_reopen_order` (write, not destructive, idempotent) calls
+  `orderReopen(id)` on the only modifiable placed order, or on `order_id`.
+  The order becomes the active order (`REOPENED`), so the cart tools edit it,
+  with `confirm="yes"` like any placed order. Then `ah_checkout_preview` and
+  `ah_checkout_confirm` place it again, before the closing time.
+- `ah_revert_order` (destructive, `confirm="yes"`) calls `orderRevert(id)`:
+  the changes are dropped and the placed version stands.
+
+Which version AH delivers when a reopened order is not confirmed again is not
+known; the tools therefore always lead to a confirm or a revert.
+
 ## Tool catalogue
 
 All tools are prefixed `ah_`, carry MCP annotations (`readOnlyHint`,
@@ -364,7 +414,7 @@ are HTTP 401/403.
 | Tool | Kind | What it does |
 |---|---|---|
 | `ah_whoami` | read | Name, email, bonus card (masked except last 4), postal code. |
-| `ah_server_info` | read | Version, appie-go version, auth mode `oauth`, allowlist enabled, cache stats, uptime. |
+| `ah_server_info` | read | Version, appie-go version, auth mode (`oauth` or `account`), source URL, allowlist enabled, cache stats, uptime. |
 | `ah_search_products` | read | `query`, `limit`, `bonus?`, `max_price?`. |
 | `ah_get_product` | read | `product_id`, `include_nutrition?`. |
 | `ah_search_stores` | read | `postal_code?` (defaults to the account's postal code). |
@@ -450,38 +500,21 @@ A test checks this table against the tool registry.
 - **Container:** distroless `nonroot`, `read_only: true`, `tmpfs: /tmp`, no volume.
 - The bare binary binds `127.0.0.1` by default.
 
-### Changing a placed order
-
-A placed order (`SUBMITTED`, such as the order of a delivery bundle) is not
-the active order: AH's basket is then the shopping list, so the cart tools
-edit the list and `ah_get_cart` used to answer "no active order". In this
-fork the cart and list tools add `placed_orders` and a note when that
-happens, and two tools follow the app's *Wijzigen* flow:
-
-- `ah_reopen_order` (write, not destructive, idempotent) calls
-  `orderReopen(id)` on the only modifiable placed order, or on `order_id`.
-  The order becomes the active order (`REOPENED`), so the cart tools edit it,
-  with `confirm="yes"` like any placed order. Then `ah_checkout_preview` and
-  `ah_checkout_confirm` place it again, before the closing time.
-- `ah_revert_order` (destructive, `confirm="yes"`) calls `orderRevert(id)`:
-  the changes are dropped and the placed version stands.
-
-Which version AH delivers when a reopened order is not confirmed again is not
-known; the tools therefore always lead to a confirm or a revert.
-
 ## Known gaps
 
 Verified with a real Albert Heijn account on 2026-10-01: the sign-in flow
 (login proxy, hCaptcha, 2FA, callback, tokens, MCP connect from Claude Code),
 all read tools, the shopping-list writes (`basketItemsAdd`,
 `basketItemsUpdate`, notes `PATCH`), past orders, receipt paging, the bonus
-page and personal bonus status, and placing an order paid at delivery
-(`ah_checkout_preview` and `ah_checkout_confirm`, on a real reopened order on
-2026-12-05). Still marked `// UNVERIFIED`:
+page and personal bonus status. In this fork, since 2026-12-04: account mode
+(`ah-mcp login` and the server behind a relay on a Mac); since 2026-12-05,
+on a real delivery-bundle order: reopening it, editing it with the cart tools
+in `active_order` mode, and placing it again paid at delivery
+(`ah_checkout_preview`, `ah_checkout_confirm`). Still marked `// UNVERIFIED`:
 
-- **Active-order detection and active-order writes** (`internal/ah/basket.go`
-  heuristic; appie-go's order `PUT`): no delivery slot was booked during
-  testing, so the `active_order` mode of the cart tools is untested.
+- **Draft orders** (`internal/ah/basket.go` heuristic): active-order detection
+  and the cart tools were seen working on a reopened order, not yet on a
+  draft order (slot chosen in the app, never placed).
 - **Reverting a placed order** (`internal/ah/reopen.go`): `orderRevert` comes
   from appie-go, whose integration test runs it against the real API; not yet
   run by this server. (`orderReopen` ran on a real order on 2026-12-05.)
@@ -535,8 +568,11 @@ cookies, login sids or emails).
 
 ## Upstream sources & how to sync
 
-ah-mcp is not a git fork but a derivative work. [UPSTREAM.md](UPSTREAM.md)
-lists every upstream, the commit reviewed, and each adapted file. To sync:
+This repository is a git fork of
+[fedorov-xyz/ah-mcp](https://github.com/fedorov-xyz/ah-mcp); merge its
+`master` to take upstream changes. Upstream itself is not a git fork but a
+derivative work of other projects: [UPSTREAM.md](UPSTREAM.md) lists every one,
+the commit reviewed, and each adapted file. To sync those:
 
 1. Pick an area (login proxy, basket, bonus, appie-go) and diff the upstream
    from the recorded SHA to its current head.
@@ -615,6 +651,10 @@ on purpose, so bump it by hand after reviewing.
 ## License and attribution
 
 Copyright © Igor Fedorov and contributors.
+
+This fork, [nduijvelshoff/ah-mcp](https://github.com/nduijvelshoff/ah-mcp), is
+modified since 2026-12-04; its changes are listed at the top of this README and
+in the git history, and are under the same license.
 
 Licensed under the [GNU Affero General Public License v3.0 or later](LICENSE).
 Includes and adapts code from
