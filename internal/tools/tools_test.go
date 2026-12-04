@@ -233,6 +233,13 @@ func TestSystemTools(t *testing.T) {
 	if _, hasCache := info["cache"]; !hasCache {
 		t.Fatal("server_info without cache stats")
 	}
+	if info["source"] != SourceURL {
+		t.Fatalf("server_info source = %v", info["source"])
+	}
+	h.d.AccountMode = true
+	if info := h.ok("ah_server_info", nil); info["auth_mode"] != "account" {
+		t.Fatalf("server_info in account mode = %v", info["auth_mode"])
+	}
 }
 
 func TestProductTools(t *testing.T) {

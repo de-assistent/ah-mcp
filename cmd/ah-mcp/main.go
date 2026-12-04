@@ -127,6 +127,7 @@ func run(args []string, getenv config.Getenv, stdout, stderr io.Writer) int {
 		Logger:           logger,
 	}
 	if cfg.AccountMode() {
+		deps.AccountMode = true
 		deps.NoSession = "Albert Heijn sign-in missing or expired; the household's admin must run `ah-mcp login` on the server"
 	}
 	opts.Tools = deps

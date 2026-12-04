@@ -32,7 +32,12 @@ type Deps struct {
 	// NoSession is the message a tool returns when the request has no AH
 	// session. Account mode sets it to say how to sign in again.
 	NoSession string
+	// AccountMode: one AH account behind a static bearer (AH_MCP_ACCOUNT_FILE).
+	AccountMode bool
 }
+
+// SourceURL is where the source of this build is published (AGPL-3.0 §13).
+const SourceURL = "https://github.com/nduijvelshoff/ah-mcp"
 
 func (d *Deps) now() time.Time {
 	if d.Now != nil {
