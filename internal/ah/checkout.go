@@ -256,6 +256,10 @@ type ConfirmResult struct {
 // CheckoutConfirmOrderPayloadV4!) from a GraphQL validation error on
 // 2026-12-04; the orderInfo fields from the payload www.ah.nl sends when
 // confirming with "betaal bij bezorging" (browser capture, 2026-12-04).
+// The selection set passed AH's validation on 2026-12-05 (sent without its
+// required arguments, so it was never run). The 2026-01 schema dump lists
+// payments.paymentStatus, but live AH refuses it ("Cannot query field"), which
+// failed every confirm before it ran; do not add it back.
 const confirmMutation = `mutation MCPCheckoutConfirm($orderId: Int!, $orderInfo: CheckoutConfirmOrderPayloadV4!) {
   checkoutConfirmOrderV4(orderId: $orderId, orderInfo: $orderInfo) {
     status
@@ -268,7 +272,6 @@ const confirmMutation = `mutation MCPCheckoutConfirm($orderId: Int!, $orderInfo:
     data {
       order { id state }
       payments {
-        paymentStatus
         action { __typename }
       }
     }
@@ -290,8 +293,7 @@ func ConfirmOrder(ctx context.Context, c GraphQLDoer, orderID int) (*ConfirmResu
 					State string `json:"state"`
 				} `json:"order"`
 				Payments []struct {
-					PaymentStatus string `json:"paymentStatus"`
-					Action        *struct {
+					Action *struct {
 						Typename string `json:"__typename"`
 					} `json:"action"`
 				} `json:"payments"`
