@@ -14,9 +14,10 @@ import (
 	"fmt"
 )
 
-// UNVERIFIED: from gwillem/appie-go@65f41ab (order.go; its integration test
-// reopens a placed order, edits it and reverts it against the real API).
-// Not yet run by this server against a real order.
+// From gwillem/appie-go@65f41ab (order.go; its integration test reopens a
+// placed order, edits it and reverts it against the real API). orderReopen ran
+// on a real order on 2026-12-05.
+// UNVERIFIED: orderRevert has not been run by this server.
 const (
 	reopenMutation = `mutation MCPOrderReopen($id: Int!) {
   orderReopen(id: $id) { status errorMessage }

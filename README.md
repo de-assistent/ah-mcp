@@ -415,19 +415,16 @@ Verified with a real Albert Heijn account on 2026-10-01: the sign-in flow
 (login proxy, hCaptcha, 2FA, callback, tokens, MCP connect from Claude Code),
 all read tools, the shopping-list writes (`basketItemsAdd`,
 `basketItemsUpdate`, notes `PATCH`), past orders, receipt paging, the bonus
-page and personal bonus status. Still marked `// UNVERIFIED`:
+page and personal bonus status, and placing an order paid at delivery
+(`ah_checkout_preview` and `ah_checkout_confirm`, on a real reopened order on
+2026-12-05). Still marked `// UNVERIFIED`:
 
 - **Active-order detection and active-order writes** (`internal/ah/basket.go`
   heuristic; appie-go's order `PUT`): no delivery slot was booked during
   testing, so the `active_order` mode of the cart tools is untested.
-- **Placing an order** (`internal/ah/checkout.go`): the arguments of
-  `checkoutConfirmOrderV4` come from a GraphQL validation error and the
-  `orderInfo` fields from the payload www.ah.nl sends (both 2026-12-04); the
-  preview query is the website's, with channel `IOS` (validated, not run on a
-  real order). Not yet run against a real order.
-- **Changing a placed order** (`internal/ah/reopen.go`): `orderReopen` and
-  `orderRevert` come from appie-go, whose integration test runs them against
-  the real API; not yet run by this server on a real order.
+- **Reverting a placed order** (`internal/ah/reopen.go`): `orderRevert` comes
+  from appie-go, whose integration test runs it against the real API; not yet
+  run by this server. (`orderReopen` ran on a real order on 2026-12-05.)
 - **Next week's bonus group query** (`internal/ah/bonus.go`, period-aware query
   from bramboe/ah-mcp@46b85bc): next week was not yet published.
 - **Claude web and mobile apps**: the custom-connector flow (needs a public
