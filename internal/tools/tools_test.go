@@ -140,7 +140,7 @@ func TestRegistryIsExactlyThe29Tools(t *testing.T) {
 		tool := st.Tool
 		names = append(names, tool.Name)
 		a := tool.Annotations
-		if a.ReadOnlyHint == nil || a.DestructiveHint == nil || a.IdempotentHint == nil || a.OpenWorldHint == nil || !*a.OpenWorldHint || a.Title == "" {
+		if a.ReadOnlyHint == nil || a.DestructiveHint == nil || a.IdempotentHint == nil || a.OpenWorldHint == nil || *a.OpenWorldHint || a.Title == "" {
 			t.Errorf("%s: incomplete annotations %+v", tool.Name, a)
 		}
 		if *a.ReadOnlyHint && *a.DestructiveHint {

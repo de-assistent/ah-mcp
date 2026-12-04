@@ -191,15 +191,18 @@ func limitOf(v *int) (int, *mcp.CallToolResult) {
 	return *v, nil
 }
 
-// annotations for a tool. openWorldHint is always true: every tool talks to
-// Albert Heijn.
+// annotations for a tool. openWorldHint is always false: every tool reads or
+// changes the signed-in account and AH's own catalogue, a closed set, never text
+// that third parties wrote (as a web search does). Clients that hold back
+// changes after reading outside text (De Assistent does) would otherwise refuse
+// every change made after a read, such as reopening an order after listing it.
 func annotations(title string, readOnly, destructive, idempotent bool) mcp.ToolOption {
 	return mcp.WithToolAnnotation(mcp.ToolAnnotation{
 		Title:           title,
 		ReadOnlyHint:    mcp.ToBoolPtr(readOnly),
 		DestructiveHint: mcp.ToBoolPtr(destructive),
 		IdempotentHint:  mcp.ToBoolPtr(idempotent),
-		OpenWorldHint:   mcp.ToBoolPtr(true),
+		OpenWorldHint:   mcp.ToBoolPtr(false),
 	})
 }
 

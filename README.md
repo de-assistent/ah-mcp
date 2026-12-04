@@ -351,7 +351,8 @@ mobile GraphQL API:
 ## Tool catalogue
 
 All tools are prefixed `ah_`, carry MCP annotations (`readOnlyHint`,
-`destructiveHint`, `idempotentHint`, `openWorldHint=true`), take real JSON
+`destructiveHint`, `idempotentHint`, `openWorldHint=false`: the account and
+AH's own catalogue, never text by third parties), take real JSON
 types (arrays, integers, numbers), and return compact structured JSON plus a
 short text summary. Prices are euros (`currency: "EUR"`). Lists are capped by
 `limit` (default 20, max 100) and report `truncated`. Errors come back as tool
