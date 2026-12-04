@@ -79,8 +79,8 @@ func (c *Checkout) Ready() bool {
 // browser capture on 2026-12-04), trimmed to what the tools show, with the
 // iOS channel. The delivery address is deliberately not requested.
 //
-// UNVERIFIED: from a www.ah.nl capture (channel WEB) on 2026-12-04; the
-// field names exist in the mobile schema, the IOS channel value validates.
+// From a www.ah.nl capture (channel WEB) on 2026-12-04; run with channel IOS
+// on a real order on 2026-12-05.
 const checkoutQuery = `query MCPCheckout($id: Int!, $channel: PaymentChannel!, $paymentMethod: PaymentMethod) {
   order(id: $id) {
     id
@@ -265,9 +265,9 @@ type ConfirmResult struct {
 // PaymentMethod enum; purchaseStampsBooklets and paymentMethod { method }
 // (what www.ah.nl's server action sends) do not exist here.
 //
-// UNVERIFIED: that orderLastModified is order.lastUserChangeTime (the only
-// change time on Order; www.ah.nl gets its value server-side). If it is not,
-// AH refuses the confirm and nothing is placed. The 2026-01 schema dump lists
+// orderLastModified is order.lastUserChangeTime (the only change time on
+// Order; www.ah.nl gets its value server-side): run on a real reopened order on
+// 2026-12-05, twice, both placed and confirmed by AH's mail. The 2026-01 schema dump lists
 // payments.paymentStatus, but live AH refuses it ("Cannot query field"), which
 // failed every confirm before it ran; do not add it back.
 const confirmMutation = `mutation MCPCheckoutConfirm($orderId: Int!, $orderInfo: CheckoutConfirmOrderPayloadV4!) {
