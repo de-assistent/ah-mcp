@@ -41,8 +41,9 @@ scripts/smoke.sh http://localhost:3000   # against a running instance
    `internal/util` for an existing one.
 2. **Exactly the tools in `register.go`.** No stubs, no hidden tools. The
    README tool catalogue is checked against the registry by a test.
-3. **Out of scope stays out:** delivery slots, order creation, payment other
-   than at delivery, Bonus Box activation, favourite lists, SSE/stdio,
+3. **Out of scope stays out:** delivery slots, order creation and
+   cancelling, payment other than at delivery (also purchase-stamp booklets),
+   the delivery address, Bonus Box activation, favourite lists, SSE/stdio,
    static bearer tokens, Belgium (a test scans the source for some of them).
    Placing an existing active order is in scope in this fork, only through
    `ah_checkout_confirm`: paid at delivery, bound to a `preview_token`, never

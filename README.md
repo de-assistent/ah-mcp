@@ -73,19 +73,31 @@ mode keeps two files: the AH sign-in and the bearer token).
 server (with an Albert Heijn login proxy), or in account mode one shared AH
 account, and nothing else: one binary, one port.
 
-**It is not** a shopping robot that books slots or pays online. Out of scope, by design:
+**It is not** a shopping robot that books slots or pays online.
 
-- delivery slots, order creation, and any payment other than at delivery (no
-  iDEAL, no stored cards). Placing an existing active order and changing a
-  placed one are in scope in this fork: see
-  [Placing an order](#placing-an-order) and
-  [Changing a placed order](#changing-a-placed-order);
+In scope in this fork, and only this way: placing an order that already has a
+slot, paid at delivery, after a preview the user agreed to
+([Placing an order](#placing-an-order)); reopening a placed order to change
+it, then placing it again or dropping the changes
+([Changing a placed order](#changing-a-placed-order)).
+
+Out of scope, by design:
+
+- delivery and pickup slots: choosing, booking or changing one, also for a
+  delivery bundle (do that in the AH app);
+- creating a new order, and cancelling a placed one (`ah_revert_order` only
+  drops unconfirmed changes);
+- any payment other than at delivery: no iDEAL, cards, direct debit or gift
+  cards, and no buying of purchase-stamp booklets (koopzegelboekjes);
+- reading or changing the delivery address;
 - activating personal bonus (Bonus Box) offers — they are listed read-only;
 - product comparison or web reviews (agents do that themselves);
 - favourite lists, checking/unchecking list items;
 - SSE or stdio transports, static bearer tokens or shared secrets (except
   [account mode](#account-mode-one-account-behind-a-relay), this fork);
 - Belgium (`AH_SITE=nl` only).
+
+A test scans the source for the AH calls and code of several of these.
 
 ## Quick start (Docker Compose + Caddy)
 
