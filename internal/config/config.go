@@ -43,9 +43,14 @@ type Config struct {
 	// receive codes at over https (AH_MCP_REDIRECT_HOSTS). Loopback http
 	// redirects are always allowed. Empty means every valid redirect URI.
 	RedirectHosts map[string]struct{}
-	SessionTTL    time.Duration
-	Port          int
-	Bind          string
+	// AccountFile switches on account mode (AH_MCP_ACCOUNT_FILE): one AH
+	// account for every caller, behind a relay, with a static bearer token
+	// read from TokenFile (AH_MCP_TOKEN_FILE). OAuth is off in this mode.
+	AccountFile string
+	TokenFile   string
+	SessionTTL  time.Duration
+	Port        int
+	Bind        string
 	// AllowedOrigins is the Origin allowlist for /mcp. AllowAllOrigins
 	// disables the check ("*").
 	AllowedOrigins  []string
@@ -69,25 +74,46 @@ func Load(getenv Getenv, remote bool) (*Config, error) {
 		LogLevel:   slog.LevelInfo,
 	}
 
-	base, err := parseBaseURL(getenv("AH_MCP_BASE_URL"))
-	if err != nil {
-		errs = append(errs, err)
-	}
-	cfg.BaseURL = base
+	cfg.AccountFile = strings.TrimSpace(getenv("AH_MCP_ACCOUNT_FILE"))
+	cfg.TokenFile = strings.TrimSpace(getenv("AH_MCP_TOKEN_FILE"))
 
-	key, err := DecodeKey(getenv("AH_MCP_SECRET_KEY"))
-	if err != nil {
-		errs = append(errs, fmt.Errorf("AH_MCP_SECRET_KEY: %w", err))
+	// Account mode has no sign-in pages, so it needs no base URL of its own;
+	// it defaults to http://127.0.0.1:<port> once the port is known.
+	if v := getenv("AH_MCP_BASE_URL"); !cfg.AccountMode() || strings.TrimSpace(v) != "" {
+		base, err := parseBaseURL(v)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		cfg.BaseURL = base
 	}
-	cfg.SecretKey = key
+
+	// The secret key seals OAuth tokens; account mode issues none.
+	if !cfg.AccountMode() || strings.TrimSpace(getenv("AH_MCP_SECRET_KEY")) != "" {
+		key, err := DecodeKey(getenv("AH_MCP_SECRET_KEY"))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("AH_MCP_SECRET_KEY: %w", err))
+		}
+		cfg.SecretKey = key
+	}
 
 	cfg.AllowedEmails = util.LowerSet(getenv("AH_MCP_ALLOWED_EMAILS"))
 	cfg.RedirectHosts = util.LowerSet(getenv("AH_MCP_REDIRECT_HOSTS"))
 
+	// Account mode shares one AH account with whoever holds the token, so
+	// it only runs on a local address, reached through a relay.
+	if cfg.AccountMode() {
+		if cfg.TokenFile == "" {
+			errs = append(errs, errors.New("AH_MCP_TOKEN_FILE: required with AH_MCP_ACCOUNT_FILE"))
+		}
+		if cfg.BaseURL != "" && !cfg.Local() {
+			errs = append(errs, errors.New("AH_MCP_ACCOUNT_FILE: account mode needs AH_MCP_BASE_URL on 127.0.0.1 (it is reached through a relay, never directly)"))
+		}
+	}
+
 	// On a public address both lists are required: without them any Albert
 	// Heijn account can sign in, and any registered client can receive a
 	// household member's sign-in.
-	if cfg.BaseURL != "" && !cfg.Local() {
+	if cfg.BaseURL != "" && !cfg.Local() && !cfg.AccountMode() {
 		if len(cfg.AllowedEmails) == 0 {
 			errs = append(errs, errors.New("AH_MCP_ALLOWED_EMAILS: required when AH_MCP_BASE_URL is not on localhost/127.0.0.1"))
 		}
@@ -116,6 +142,9 @@ func Load(getenv Getenv, remote bool) (*Config, error) {
 			cfg.Port = p
 		}
 	}
+	if cfg.AccountMode() && cfg.BaseURL == "" {
+		cfg.BaseURL = fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)
+	}
 
 	if util.ParseBool(getenv("AH_REMOTE")) {
 		remote = true
@@ -130,6 +159,11 @@ func Load(getenv Getenv, remote bool) (*Config, error) {
 			errs = append(errs, fmt.Errorf("AH_MCP_BIND must be an IP address without a port, got %q", v))
 		}
 		cfg.Bind = host
+	}
+	// Account mode acts for one AH account for anyone with the token: only
+	// a relay on the same machine may reach it.
+	if cfg.AccountMode() && !util.IsLoopbackHost(cfg.Bind) {
+		errs = append(errs, fmt.Errorf("AH_MCP_ACCOUNT_FILE: account mode listens on loopback only (127.0.0.1 or ::1), got %q", cfg.Bind))
 	}
 
 	origins, all, err := parseOrigins(getenv("AH_MCP_ALLOWED_ORIGINS"), cfg.BaseURL, cfg.Port)
@@ -167,6 +201,9 @@ func (c *Config) ResourceURL() string { return c.BaseURL + "/mcp" }
 func (c *Config) ListenAddr() string {
 	return net.JoinHostPort(c.Bind, strconv.Itoa(c.Port))
 }
+
+// AccountMode reports whether AH_MCP_ACCOUNT_FILE is set.
+func (c *Config) AccountMode() bool { return c.AccountFile != "" }
 
 // Local reports whether the base URL is on a loopback host.
 func (c *Config) Local() bool {

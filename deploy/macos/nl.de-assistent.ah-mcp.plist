@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Account mode on a Mac, as a LaunchAgent of the user the relay runs as.
+  Replace USER with that user's short name (launchd does not expand ~), copy
+  to ~/Library/LaunchAgents/ and load with
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/nl.de-assistent.ah-mcp.plist
+  Sign in first with `ah-mcp login` as the same user.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>nl.de-assistent.ah-mcp</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/ah-mcp</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>AH_MCP_ACCOUNT_FILE</key>
+		<string>/Users/USER/Library/Application Support/ah-mcp/account.json</string>
+		<key>AH_MCP_TOKEN_FILE</key>
+		<string>/Users/USER/Library/Application Support/ah-mcp/token</string>
+		<key>AH_MCP_PORT</key>
+		<string>8791</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/USER/Library/Logs/ah-mcp.log</string>
+</dict>
+</plist>

@@ -23,6 +23,7 @@ HTTP only**, and keeps **no persistent state**.
 - [What it is / is not](#what-it-is--is-not)
 - [Quick start (Docker Compose + Caddy)](#quick-start-docker-compose--caddy)
 - [Connecting MCP clients](#connecting-mcp-clients)
+- [Account mode: one account behind a relay](#account-mode-one-account-behind-a-relay)
 - [Kubernetes notes](#kubernetes-notes)
 - [Configuration](#configuration)
 - [Auth flow](#auth-flow)
@@ -48,7 +49,8 @@ server (with an Albert Heijn login proxy), and nothing else: one binary, one por
 - activating personal bonus (Bonus Box) offers — they are listed read-only;
 - product comparison or web reviews (agents do that themselves);
 - favourite lists, checking/unchecking list items;
-- SSE or stdio transports, static bearer tokens or shared secrets;
+- SSE or stdio transports, static bearer tokens or shared secrets (except
+  [account mode](#account-mode-one-account-behind-a-relay), this fork);
 - Belgium (`AH_SITE=nl` only).
 
 ## Quick start (Docker Compose + Caddy)
@@ -117,6 +119,48 @@ October 2026; the mobile-app availability is per Anthropic's documentation and
 was not tested here. Sign-in from Claude Code has been verified with a real AH
 account; see [Known gaps](#known-gaps) for what is still unverified.
 
+## Account mode: one account behind a relay
+
+*This fork.* For a household assistant that reaches its tools through a relay
+on a home machine (such as [De Assistent](https://github.com/de-assistent)),
+the browser of whoever asks cannot reach the server, so the OAuth sign-in does
+not work. Account mode replaces it: the server acts for **one** Albert Heijn
+account, for everyone who can reach `/mcp` with the right bearer token.
+
+- `ah-mcp login` (run once, on the machine itself, as the user the server
+  runs as) serves the AH login page on `http://127.0.0.1:8091` (hCaptcha
+  rejects `localhost`), opens the browser, and saves the AH tokens to
+  `AH_MCP_ACCOUNT_FILE` (default `~/Library/Application Support/ah-mcp/account.json`
+  on macOS). It also creates `AH_MCP_TOKEN_FILE` (default `.../ah-mcp/token`)
+  with a random 256-bit token when it is missing, and never prints it. Both
+  files are readable by their owner only. `--port` and `--no-browser` change
+  the defaults.
+- The server, with `AH_MCP_ACCOUNT_FILE` and `AH_MCP_TOKEN_FILE` set, serves
+  only `/healthz` and `/mcp`. `/mcp` takes the token file's token as its
+  bearer (constant-time compare) and runs every request with the account's AH
+  session. There is no OAuth, no login proxy and no secret key.
+- The server refreshes the AH tokens itself, shortly before they expire, and
+  writes the rotated pair back. AH rotates refresh tokens, so **nothing else
+  may use the account file**. A new `ah-mcp login` while the server runs is
+  picked up on the next request. When the sign-in is gone, every tool answers
+  that `ah-mcp login` must be run again.
+- It listens on loopback only (`AH_MCP_BIND` and `--remote` are refused) and
+  the base URL defaults to `http://127.0.0.1:<port>`.
+
+On a Mac, run it as a LaunchAgent of the relay's user:
+[`deploy/macos/nl.de-assistent.ah-mcp.plist`](deploy/macos/nl.de-assistent.ah-mcp.plist).
+The De Assistent plugin then points at that port and reads the same token
+file through the relay:
+
+```json
+{"id":"ah","transport":{"type":"relay","relay":"<relay>","route":"ah","url":"http://127.0.0.1:8791","path":"/mcp","timeout":60},
+ "auth":{"type":"token","token":"{file:~/Library/Application Support/ah-mcp/token}"}}
+```
+
+**Trade-off:** everyone with access to the assistant acts as the one AH
+account holder (search, list, order, and placing the order). Use OAuth mode
+if each person should use their own account.
+
 ## Kubernetes notes
 
 - Run **one Deployment with 1 replica**, or more replicas with **sticky
@@ -162,9 +206,12 @@ Everything is configured through environment variables (see
 | `AH_MCP_TRUSTED_PROXIES` | empty | CIDRs/IPs whose `X-Forwarded-For` is trusted for rate limiting. |
 | `AH_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |
 | `AH_SITE` | `nl` | Only `nl` is accepted. |
+| `AH_MCP_ACCOUNT_FILE` | empty (OAuth mode) | Turns on [account mode](#account-mode-one-account-behind-a-relay): the file `ah-mcp login` writes. Then `AH_MCP_BASE_URL` and `AH_MCP_SECRET_KEY` are optional and the server listens on loopback only. |
+| `AH_MCP_TOKEN_FILE` | — | Required in account mode: the file holding `/mcp`'s bearer token (≥ 32 characters; `ah-mcp login` creates one). |
 
-CLI: `ah-mcp [--remote] [--version]`, and `ah-mcp healthcheck` (GETs
-`http://127.0.0.1:$AH_MCP_PORT/healthz`, exit 0/1 — distroless has no curl).
+CLI: `ah-mcp [--remote] [--version]`, `ah-mcp healthcheck` (GETs
+`http://127.0.0.1:$AH_MCP_PORT/healthz`, exit 0/1 — distroless has no curl),
+and `ah-mcp login [--port N] [--no-browser]` (account mode).
 
 ## Auth flow
 
@@ -336,6 +383,10 @@ A test checks this table against the tool registry.
   sid (in the start/callback path and the login cookie), bound to the pending
   authorization, is what stops a stranger's AH code from being injected into
   someone else's sign-in.
+- **Account mode** (this fork) trades per-person sign-in for one shared AH
+  account: the bearer token is the only gate, so the server refuses to listen
+  on anything but loopback, and the token and account files are `0600`. The
+  account file holds the AH refresh token: treat it like a password.
 - **Origin allowlist** on `/mcp` (DNS-rebinding protection for browsers), on
   top of mandatory bearer auth. The SDK's Host-header check is disabled so a
   same-host reverse proxy works.

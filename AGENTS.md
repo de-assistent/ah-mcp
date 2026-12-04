@@ -71,3 +71,10 @@ scripts/smoke.sh http://localhost:3000   # against a running instance
     `refactor`, `docs`, `test`, `ci`, `build`, `chore`; the scope is the
     area (e.g. `tools`, `oauth`, `ahlogin`, `bonus`). Breaking changes use
     `!` after the type/scope and a `BREAKING CHANGE:` footer.
+11. **Account mode (this fork)** is the one exception to rules 3 and 5: with
+    `AH_MCP_ACCOUNT_FILE` set, `/mcp` takes a static bearer token from
+    `AH_MCP_TOKEN_FILE` and acts for one AH account, and `internal/account`
+    refreshes AH tokens itself (outside any tool call result, under a mutex,
+    writing the rotated pair back atomically). It listens on loopback only.
+    Do not widen it: no static tokens in OAuth mode, no account mode on a
+    non-loopback address.
