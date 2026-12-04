@@ -144,7 +144,7 @@ func (d *Deps) getOrdersTool() server.ServerTool {
 	tool := mcp.NewTool("ah_get_orders",
 		mcp.WithDescription("List online orders: scope=upcoming (submitted orders awaiting delivery, with slot and whether they are still modifiable) "+
 			"or scope=past (delivered/closed orders). Use order_id with ah_get_order_details. "+
-			"This server cannot reopen, edit after placement, or create orders."),
+			"To change a placed order, use ah_reopen_order. This server cannot create orders or book slots."),
 		mcp.WithString("scope", mcp.Description(`"upcoming" (default) or "past".`), mcp.Enum("upcoming", "past")),
 		limitParam(),
 		readOnly("Albert Heijn: Orders"),

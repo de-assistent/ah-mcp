@@ -55,6 +55,7 @@ type Account interface {
 const defaultInstructions = "Albert Heijn (Dutch supermarket) tools. Key facts: without an active online order the shopping list and the cart are the same basket; " +
 	"an active order exists only after the user picks a delivery/pickup slot in the AH app; this server never creates orders or books slots; " +
 	"it places (checks out) the active order only with ah_checkout_preview and then ah_checkout_confirm, paid at delivery, after the user agreed to that preview; " +
+	"a placed order (such as a delivery-bundle order) is not the cart: to change it, call ah_reopen_order first, edit it with the cart tools, then place it again or drop the changes with ah_revert_order; " +
 	"destructive tools need confirm=\"yes\" after showing the user a preview; personal Bonus Box offers are read-only. Prices are in EUR."
 
 // New returns the root handler.

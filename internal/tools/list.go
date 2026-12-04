@@ -177,7 +177,12 @@ func (d *Deps) addToShoppingListTool() server.ServerTool {
 		v := listView(b)
 		v["added_products"] = len(order)
 		v["added_notes"] = len(notes)
-		return ok(fmt.Sprintf("Added %d product(s) and %d note(s) to the shopping list.", len(order), len(notes)), v), nil
+		summary := fmt.Sprintf("Added %d product(s) and %d note(s) to the shopping list.", len(order), len(notes))
+		d.withPlacedOrders(c, v)
+		if _, has := v["placed_orders"]; has {
+			summary += " They are NOT in the placed order; see the note."
+		}
+		return ok(summary, v), nil
 	}}
 }
 
