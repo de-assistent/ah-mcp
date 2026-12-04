@@ -88,13 +88,14 @@ func run(args []string, getenv config.Getenv, stdout, stderr io.Writer) int {
 		Transport: &ah.RetryTransport{Base: http.DefaultTransport},
 	})
 	as, err := oauth.New(oauth.Options{
-		BaseURL:      cfg.BaseURL,
-		SessionTTL:   cfg.SessionTTL,
-		EmailAllowed: cfg.EmailAllowed,
-		Sealer:       sealer,
-		AH:           ahAuth,
-		AHLoginBase:  ahAuth.LoginBase,
-		Logger:       logger,
+		BaseURL:         cfg.BaseURL,
+		SessionTTL:      cfg.SessionTTL,
+		EmailAllowed:    cfg.EmailAllowed,
+		RedirectAllowed: cfg.RedirectAllowed,
+		Sealer:          sealer,
+		AH:              ahAuth,
+		AHLoginBase:     ahAuth.LoginBase,
+		Logger:          logger,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "ah-mcp: %v\n", err)

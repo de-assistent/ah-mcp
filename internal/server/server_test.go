@@ -385,7 +385,7 @@ func TestOAuthRateLimit(t *testing.T) {
 func TestClientIPAndRateLimiter(t *testing.T) {
 	trusted, _ := config.Load(func(k string) string {
 		return map[string]string{"AH_MCP_BASE_URL": "https://x.example", "AH_MCP_SECRET_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-			"AH_MCP_TRUSTED_PROXIES": "10.0.0.0/8"}[k]
+			"AH_MCP_TRUSTED_PROXIES": "10.0.0.0/8", "AH_MCP_ALLOWED_EMAILS": "a@example.com", "AH_MCP_REDIRECT_HOSTS": "claude.ai"}[k]
 	}, false)
 	req := httptest.NewRequest("GET", "/", nil)
 	req.RemoteAddr = "10.1.1.1:5555"

@@ -39,6 +39,10 @@ type Config struct {
 	// AllowedEmails is the lower-cased allowlist. Empty means every AH
 	// account may sign in.
 	AllowedEmails map[string]struct{}
+	// RedirectHosts is the lower-cased set of hosts an OAuth client may
+	// receive codes at over https (AH_MCP_REDIRECT_HOSTS). Loopback http
+	// redirects are always allowed. Empty means every valid redirect URI.
+	RedirectHosts map[string]struct{}
 	SessionTTL    time.Duration
 	Port          int
 	Bind          string
@@ -78,6 +82,19 @@ func Load(getenv Getenv, remote bool) (*Config, error) {
 	cfg.SecretKey = key
 
 	cfg.AllowedEmails = util.LowerSet(getenv("AH_MCP_ALLOWED_EMAILS"))
+	cfg.RedirectHosts = util.LowerSet(getenv("AH_MCP_REDIRECT_HOSTS"))
+
+	// On a public address both lists are required: without them any Albert
+	// Heijn account can sign in, and any registered client can receive a
+	// household member's sign-in.
+	if cfg.BaseURL != "" && !cfg.Local() {
+		if len(cfg.AllowedEmails) == 0 {
+			errs = append(errs, errors.New("AH_MCP_ALLOWED_EMAILS: required when AH_MCP_BASE_URL is not on localhost/127.0.0.1"))
+		}
+		if len(cfg.RedirectHosts) == 0 {
+			errs = append(errs, errors.New("AH_MCP_REDIRECT_HOSTS: required when AH_MCP_BASE_URL is not on localhost/127.0.0.1 (e.g. claude.ai)"))
+		}
+	}
 
 	if v := strings.TrimSpace(getenv("AH_MCP_SESSION_TTL")); v != "" {
 		d, err := time.ParseDuration(v)
@@ -149,6 +166,33 @@ func (c *Config) ResourceURL() string { return c.BaseURL + "/mcp" }
 // ListenAddr is the host:port the HTTP server binds.
 func (c *Config) ListenAddr() string {
 	return net.JoinHostPort(c.Bind, strconv.Itoa(c.Port))
+}
+
+// Local reports whether the base URL is on a loopback host.
+func (c *Config) Local() bool {
+	u, err := url.Parse(c.BaseURL)
+	return err == nil && util.IsLoopbackHost(u.Hostname())
+}
+
+// RedirectAllowed reports whether an OAuth client may receive codes at
+// redirectURI: loopback http always, https only to a listed host, nothing
+// else (no private-use schemes) once a list is set.
+func (c *Config) RedirectAllowed(redirectURI string) bool {
+	if len(c.RedirectHosts) == 0 {
+		return true
+	}
+	u, err := url.Parse(redirectURI)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http":
+		return util.IsLoopbackHost(u.Hostname())
+	case "https":
+		_, ok := c.RedirectHosts[strings.ToLower(u.Hostname())]
+		return ok
+	}
+	return false
 }
 
 // AllowlistEnabled reports whether AH_MCP_ALLOWED_EMAILS is set.

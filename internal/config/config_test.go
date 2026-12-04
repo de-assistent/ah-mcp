@@ -14,7 +14,8 @@ func env(m map[string]string) Getenv {
 }
 
 func base() map[string]string {
-	return map[string]string{"AH_MCP_BASE_URL": "https://ah-mcp.example.com", "AH_MCP_SECRET_KEY": testKey}
+	return map[string]string{"AH_MCP_BASE_URL": "https://ah-mcp.example.com", "AH_MCP_SECRET_KEY": testKey,
+		"AH_MCP_ALLOWED_EMAILS": "a@example.com", "AH_MCP_REDIRECT_HOSTS": "claude.ai"}
 }
 
 func TestRequiredVars(t *testing.T) {
@@ -40,11 +41,15 @@ func TestDefaults(t *testing.T) {
 	if cfg.Port != 3000 || cfg.Bind != "127.0.0.1" || cfg.ListenAddr() != "127.0.0.1:3000" {
 		t.Errorf("listen = %s", cfg.ListenAddr())
 	}
-	if cfg.SessionTTL != 720*time.Hour || cfg.Site != "nl" || cfg.AllowlistEnabled() {
+	if cfg.SessionTTL != 720*time.Hour || cfg.Site != "nl" || !cfg.AllowlistEnabled() {
 		t.Errorf("defaults wrong: %+v", cfg)
 	}
-	if !cfg.EmailAllowed("anyone@example.com") {
-		t.Error("no allowlist must allow everyone")
+	local, err := Load(env(map[string]string{"AH_MCP_BASE_URL": "http://127.0.0.1:3000", "AH_MCP_SECRET_KEY": testKey}), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !local.EmailAllowed("anyone@example.com") || !local.RedirectAllowed("https://anything.example/cb") {
+		t.Error("no lists on a local base URL must allow everyone")
 	}
 	want := map[string]bool{"https://ah-mcp.example.com": true, "https://claude.ai": true, "http://localhost:3000": true, "http://127.0.0.1:3000": true}
 	for _, o := range cfg.AllowedOrigins {
@@ -185,5 +190,38 @@ func TestSessionTTLAndLogLevel(t *testing.T) {
 	m["AH_LOG_LEVEL"] = "loud"
 	if _, err := Load(env(m), false); err == nil {
 		t.Error("bad log level accepted")
+	}
+}
+
+func TestPublicBaseURLNeedsBothLists(t *testing.T) {
+	for _, drop := range []string{"AH_MCP_ALLOWED_EMAILS", "AH_MCP_REDIRECT_HOSTS"} {
+		m := base()
+		delete(m, drop)
+		if _, err := Load(env(m), false); err == nil || !strings.Contains(err.Error(), drop) {
+			t.Errorf("without %s: err=%v", drop, err)
+		}
+	}
+}
+
+func TestRedirectAllowed(t *testing.T) {
+	m := base()
+	m["AH_MCP_REDIRECT_HOSTS"] = "Claude.ai, de-assistent.nl"
+	cfg, err := Load(env(m), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for uri, want := range map[string]bool{
+		"https://claude.ai/api/mcp/auth_callback": true,
+		"https://de-assistent.nl/oauth/callback":  true,
+		"http://127.0.0.1:33418/callback":         true,
+		"http://localhost:5000/cb":                true,
+		"https://evil.example/cb":                 false,
+		"https://claude.ai.evil.example/cb":       false,
+		"http://claude.ai/cb":                     false,
+		"myapp:/callback":                         false,
+	} {
+		if got := cfg.RedirectAllowed(uri); got != want {
+			t.Errorf("RedirectAllowed(%q) = %v, want %v", uri, got, want)
+		}
 	}
 }

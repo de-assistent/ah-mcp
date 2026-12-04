@@ -31,6 +31,7 @@ type testEnv struct {
 	now     time.Time
 	allowed map[string]bool // nil = everyone
 	cookie  string          // the browser's login cookie, if any
+	consent string          // the browser's consent cookie, if any
 }
 
 func newEnv(t *testing.T, opts ...func(*Options)) *testEnv {
@@ -101,9 +102,19 @@ func (e *testEnv) do(method, target string, body string) *httptest.ResponseRecor
 	if e.cookie != "" {
 		req.AddCookie(&http.Cookie{Name: ahlogin.LoginCookie, Value: e.cookie})
 	}
+	if e.consent != "" && strings.HasPrefix(target, loginPrefix) {
+		req.AddCookie(&http.Cookie{Name: consentCookie, Value: e.consent})
+	}
 	rec := httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, req)
 	for _, c := range rec.Result().Cookies() {
+		if c.Name == consentCookie {
+			if c.MaxAge < 0 {
+				e.consent = ""
+			} else {
+				e.consent = c.Value
+			}
+		}
 		if c.Name == ahlogin.LoginCookie {
 			if c.MaxAge < 0 {
 				e.cookie = ""
@@ -712,5 +723,45 @@ func TestAllowlistRemovalRevokes(t *testing.T) {
 	}
 	if e.fake.RefreshCalls.Load() != calls {
 		t.Fatal("AH refresh called for a revoked account")
+	}
+}
+
+func TestStartNeedsTheConsentPageBrowser(t *testing.T) {
+	e := newEnv(t)
+	cb := "https://client.example/cb"
+	id := e.register(cb)
+	sid := e.startLogin(id, cb)
+	// Someone else's browser opens the start link: no consent cookie.
+	e.consent = ""
+	rec := e.do("GET", "/oauth/ah/"+sid+"/start", "")
+	if rec.Code != http.StatusForbidden || e.cookie != "" {
+		t.Fatalf("start without consent: %d cookie=%q", rec.Code, e.cookie)
+	}
+	// A forged consent cookie for another sid does not help either.
+	e.consent = "other"
+	if rec := e.do("GET", "/oauth/ah/"+sid+"/start", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("start with a foreign consent cookie: %d", rec.Code)
+	}
+}
+
+func TestRedirectHostsAreEnforced(t *testing.T) {
+	allowed := func(u string) bool {
+		pu, err := url.Parse(u)
+		return err == nil && (pu.Hostname() == "client.example" || pu.Hostname() == "127.0.0.1")
+	}
+	e := newEnv(t, func(o *Options) { o.RedirectAllowed = allowed })
+	b, _ := json.Marshal(map[string]any{"redirect_uris": []string{"https://evil.example/cb"}})
+	if rec := e.do("POST", "/oauth/register", string(b)); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not allowed") {
+		t.Fatalf("register with a foreign host: %d %s", rec.Code, rec.Body)
+	}
+	e.login(e.register("https://client.example/cb"), "https://client.example/cb")
+
+	// A client registered before the setting (or by another server with the
+	// same key) is refused at authorize.
+	open := newEnv(t)
+	id := open.register("https://evil.example/cb")
+	e2 := newEnv(t, func(o *Options) { o.RedirectAllowed = allowed })
+	if rec := e2.do("GET", authorizeURL(id, "https://evil.example/cb", nil), ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("authorize to a foreign host: %d", rec.Code)
 	}
 }

@@ -66,6 +66,13 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, http.StatusBadRequest, "Redirect URI mismatch", "The redirect_uri does not match the one the application registered. Remove the connector and add it again.")
 		return
 	}
+	// Checked here, not only at registration, so it also covers clients
+	// registered before the setting and metadata-document clients.
+	if !s.redirectAllowed(redirectURI) {
+		s.log.Warn("authorization refused: redirect host not allowed", "host", util.URLOrigin(redirectURI))
+		s.renderError(w, http.StatusBadRequest, "Application not allowed", "This server does not send sign-ins to this application.")
+		return
+	}
 
 	state := q.Get("state")
 	fail := func(code, desc string) {
@@ -110,6 +117,10 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "An MCP client"
 	}
+	// The consent cookie ties /start to the browser that saw this page, so
+	// a start link sent to someone else (skipping the page that shows where
+	// the sign-in goes) does not work.
+	s.setConsentCookie(w, sid, int(PendingTTL/time.Second))
 	setPageHeaders(w)
 	w.WriteHeader(http.StatusOK)
 	_ = consentTmpl.Execute(w, consentData{
@@ -138,6 +149,13 @@ func (s *Server) handleLoginProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	switch sub {
 	case startPath:
+		if c, err := r.Cookie(consentCookie); err != nil || c.Value != sid {
+			s.log.Warn("sign-in start refused: no consent cookie")
+			s.renderError(w, http.StatusForbidden, "Start the sign-in from your app",
+				"This sign-in link was not opened from the page your app showed you. Start connecting again from your app.")
+			return
+		}
+		s.setConsentCookie(w, "", -1)
 		s.setLoginCookie(w, sid, int(PendingTTL/time.Second))
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, ahlogin.LoginPath(), http.StatusFound)
@@ -154,6 +172,21 @@ func (s *Server) handleLoginProxy(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// consentCookie marks the browser that was shown the consent page.
+const consentCookie = "ahmcp_consent"
+
+func (s *Server) setConsentCookie(w http.ResponseWriter, sid string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // conditional Secure, as for the login cookie
+		Name:     consentCookie,
+		Value:    sid,
+		Path:     loginPrefix,
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   strings.HasPrefix(s.opts.BaseURL, "https://"),
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func (s *Server) setLoginCookie(w http.ResponseWriter, sid string, maxAge int) {
