@@ -123,6 +123,7 @@ func list(v any) []any {
 var expectedTools = []string{
 	"ah_whoami", "ah_server_info",
 	"ah_search_products", "ah_get_product", "ah_search_stores", "ah_last_chance",
+	"ah_saved_recipes", "ah_search_recipes", "ah_get_recipe", "ah_recipe_products",
 	"ah_bonus_offers", "ah_bonus_group", "ah_personal_bonus", "ah_bonus_for_habits", "ah_savings_summary",
 	"ah_get_shopping_list", "ah_add_to_shopping_list", "ah_remove_from_shopping_list", "ah_clear_shopping_list",
 	"ah_get_cart", "ah_update_cart_item", "ah_clear_cart", "ah_shopping_list_to_cart", "ah_find_duplicates",
@@ -130,17 +131,21 @@ var expectedTools = []string{
 	"ah_frequent_items", "ah_purchase_history", "ah_get_orders", "ah_get_order_details", "ah_get_receipts",
 }
 
-func TestRegistryIsExactlyThe29Tools(t *testing.T) {
+// outsideText are the tools whose results can hold text from outside the
+// household and AH (own recipes imported from websites): openWorldHint true.
+var outsideText = map[string]bool{"ah_saved_recipes": true, "ah_get_recipe": true, "ah_recipe_products": true}
+
+func TestRegistryIsExactlyThe33Tools(t *testing.T) {
 	h := newHarness(t)
 	var names []string
 	numeric := map[string]bool{"limit": true, "product_id": true, "quantity": true, "max_price": true, "days": true,
-		"max_orders": true, "order_id": true, "store_id": true, "min_purchases": true}
+		"max_orders": true, "order_id": true, "store_id": true, "min_purchases": true, "id": true, "servings": true}
 	arrays := map[string]bool{"items": true, "notes": true, "refs": true, "product_ids": true}
 	for _, st := range h.d.All() {
 		tool := st.Tool
 		names = append(names, tool.Name)
 		a := tool.Annotations
-		if a.ReadOnlyHint == nil || a.DestructiveHint == nil || a.IdempotentHint == nil || a.OpenWorldHint == nil || *a.OpenWorldHint || a.Title == "" {
+		if a.ReadOnlyHint == nil || a.DestructiveHint == nil || a.IdempotentHint == nil || a.OpenWorldHint == nil || *a.OpenWorldHint != outsideText[tool.Name] || a.Title == "" {
 			t.Errorf("%s: incomplete annotations %+v", tool.Name, a)
 		}
 		if *a.ReadOnlyHint && *a.DestructiveHint {

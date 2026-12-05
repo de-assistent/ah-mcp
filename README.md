@@ -11,7 +11,9 @@ account behind a static token. Agents can then:
 - check bonus offers against the user's buying habits for a cheaper basket;
 - read orders, receipts, purchase history and savings;
 - **place the active order, paid at delivery**, and **change an order that is
-  already placed** (this fork, see below).
+  already placed** (this fork, see below);
+- read saved, own and Allerhande recipes and get a product per ingredient
+  (this fork).
 
 > **This is a modified fork** of
 > [fedorov-xyz/ah-mcp](https://github.com/fedorov-xyz/ah-mcp), made for the
@@ -29,7 +31,10 @@ account behind a static token. Agents can then:
 >   ([Security model](#security-model));
 > - the login proxy rewrites AH's `appie://` redirect in every header and body
 >   form AH sends;
-> - every tool says `openWorldHint=false` ([Tool catalogue](#tool-catalogue));
+> - recipes, read only: `ah_saved_recipes`, `ah_search_recipes`,
+>   `ah_get_recipe` and `ah_recipe_products` ([Tool catalogue](#tool-catalogue));
+> - `openWorldHint` is false except where a tool can return text from
+>   outside AH ([Tool catalogue](#tool-catalogue));
 > - `docker-compose.yml` builds from the checkout, and `ah_server_info` reports
 >   the auth mode and where the source is.
 >
@@ -69,7 +74,7 @@ mode keeps two files: the AH sign-in and the bearer token).
 
 ## What it is / is not
 
-**It is** an MCP server with 29 tools and an in-house OAuth 2.1 authorization
+**It is** an MCP server with 33 tools and an in-house OAuth 2.1 authorization
 server (with an Albert Heijn login proxy), or in account mode one shared AH
 account, and nothing else: one binary, one port.
 
@@ -90,6 +95,7 @@ Out of scope, by design:
 - any payment other than at delivery: no iDEAL, cards, direct debit or gift
   cards, and no buying of purchase-stamp booklets (koopzegelboekjes);
 - reading or changing the delivery address;
+- creating, changing, deleting or rating recipes, and the week planner;
 - activating personal bonus (Bonus Box) offers — they are listed read-only;
 - product comparison or web reviews (agents do that themselves);
 - favourite lists, checking/unchecking list items;
@@ -413,8 +419,7 @@ known; the tools therefore always lead to a confirm or a revert.
 ## Tool catalogue
 
 All tools are prefixed `ah_`, carry MCP annotations (`readOnlyHint`,
-`destructiveHint`, `idempotentHint`, `openWorldHint=false`: the account and
-AH's own catalogue, never text by third parties), take real JSON
+`destructiveHint`, `idempotentHint`, `openWorldHint`), take real JSON
 types (arrays, integers, numbers), and return compact structured JSON plus a
 short text summary. Prices are euros (`currency: "EUR"`). Lists are capped by
 `limit` (default 20, max 100) and report `truncated`. Errors come back as tool
@@ -422,6 +427,13 @@ results with `isError: true` and one of `confirm_required`, `no_active_order`,
 `invalid_argument`, `not_found`, `upstream_rate_limited`, `upstream_error`, each
 with a "what to do next" hint. Authentication problems never reach tools; they
 are HTTP 401/403.
+
+`openWorldHint` is false for tools that only touch the account and AH's own
+catalogue. It is true ("outside text" below) for the three recipe tools that
+can return an own recipe, because an own recipe may be imported from any
+website. A client that holds back changes after outside text (De Assistent
+does) then asks before changing anything; adding stays possible where it allows
+free additions.
 
 | Tool | Kind | What it does |
 |---|---|---|
@@ -431,6 +443,10 @@ are HTTP 401/403.
 | `ah_get_product` | read | `product_id`, `include_nutrition?`. |
 | `ah_search_stores` | read | `postal_code?` (defaults to the account's postal code). |
 | `ah_last_chance` | read | Last-chance markdowns in a store: `store_id` or `postal_code` (first store AH returns for it). |
+| `ah_saved_recipes` | read, outside text | Recipes saved in the app (the heart) per category, own recipes ("Eigen recept") included: `kind` (`own`/`allerhande`), `id`, title, servings, minutes; `query?` filters titles. |
+| `ah_search_recipes` | read | Allerhande search: `query`, `limit`. |
+| `ah_get_recipe` | read, outside text | One recipe (`id`, `kind`): servings, minutes, ingredients as text, steps, source site of an own recipe. |
+| `ah_recipe_products` | read, outside text | AH's product per ingredient (`id`, `kind`, `servings?` for Allerhande), like *Voeg producten toe*; `add_items` ready for `ah_add_to_shopping_list`; without suggestions from AH, the ingredients as text. Adds nothing. |
 | `ah_bonus_offers` | read | `period=current\|next`, `keyword?`, `limit`; base/bonus price, discount %, computed tiers, period dates, `conditions` (e.g. exclusions), `store_only`, `stapel_bonus`. |
 | `ah_bonus_group` | read | Products of a group deal: `segment_id`, `period?`. |
 | `ah_personal_bonus` | read | Bonus Box offers with `activation_status` (read-only; activate in the AH app). |
@@ -524,6 +540,13 @@ on a real delivery-bundle order: reopening it, editing it with the cart tools
 in `active_order` mode, and placing it again paid at delivery
 (`ah_checkout_preview`, `ah_checkout_confirm`). Still marked `// UNVERIFIED`:
 
+- **Recipes** (`internal/ah/recipes.go`): the queries pass AH's validation.
+  On real data (2026-12-05) the saved list found an own recipe, but its
+  details and product suggestions failed with "Subgraph errors redacted".
+  The tools now keep AH's partial data, fall back to a smaller query, try
+  the other kind when one fails, and return the ingredients as text when AH
+  suggests no products. The log names the failing GraphQL paths and the list
+  item types AH uses; which type marks an own recipe is still unknown.
 - **Draft orders** (`internal/ah/basket.go` heuristic): active-order detection
   and the cart tools were seen working on a reopened order, not yet on a
   draft order (slot chosen in the app, never placed).

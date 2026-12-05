@@ -19,6 +19,7 @@ below. Every adapted file keeps the upstream copyright line and an
 | [bramboe/ah-mcp](https://github.com/bramboe/ah-mcp) | AGPL-3.0 | `46b85bc652496590e179a665dda346b206d56291` | 2026-07-22 | Bonus tiers (`computeTiers`, `bestTierPrice`), periods, sections, savings, duplicate detection. |
 | [wmeints/happie](https://github.com/wmeints/happie) | none | `83e33bd74984680f8e788f28e4df4607b60f8044` | 2026-08-29 | Idea only (merge receipts with delivered orders). No code copied. |
 | [ivo-toby/appie-mcp](https://github.com/ivo-toby/appie-mcp) | none | `a16810a1f8786b302355086efed4ab4aa11b4807` | 2026-07-30 | Idea only (remote-callback UX notes). No code copied. |
+| [helmerzNL/MealieShopper](https://github.com/helmerzNL/MealieShopper) | MIT | `e891199566ac0a42ec45a0696c82d12de7e0482b` | 2026-11-29 | Reference only (recipe query shapes: `recipeSearch(query: {searchText, size, start})`, `preparation.steps` as texts, `recipeCollectionCategories`). No code copied. |
 
 All Go forks use `mark3labs/mcp-go` v0.45; ah-mcp uses v1.1.1, so tool and
 transport code was rewritten rather than copied.

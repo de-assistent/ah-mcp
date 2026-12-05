@@ -1,4 +1,4 @@
-// Package tools implements the 29 ah-mcp MCP tools. register.go lists them.
+// Package tools implements the 33 ah-mcp MCP tools. register.go lists them.
 package tools
 
 import (
@@ -128,15 +128,7 @@ func invalid(msg string) *mcp.CallToolResult { return toolError(codeInvalid, msg
 // (redacted) but never returned, since AH error bodies can contain
 // personal data.
 func (d *Deps) upstream(c *call, what string, err error) *mcp.CallToolResult {
-	if d.Logger != nil {
-		// A 404 means the caller asked for something that does not exist
-		// (a wrong id): expected, not a server problem.
-		level := slog.LevelWarn
-		if ah.StatusOf(err) == http.StatusNotFound {
-			level = slog.LevelInfo
-		}
-		d.Logger.Log(c.ctx, level, "AH call failed", "op", what, "status", ah.StatusOf(err), "member", logx.MemberHash(c.sess.MemberID), "err", err)
-	}
+	d.logAH(c, what, err)
 	switch {
 	case errors.Is(err, ah.ErrRateLimited):
 		return toolError(codeRateLimited, what+": Albert Heijn rate limit reached", nil)
@@ -149,6 +141,20 @@ func (d *Deps) upstream(c *call, what string, err error) *mcp.CallToolResult {
 	default:
 		return toolError(codeUpstream, what+" failed", nil)
 	}
+}
+
+// logAH logs a failed AH call, also one a tool recovers from.
+func (d *Deps) logAH(c *call, what string, err error) {
+	if d.Logger == nil {
+		return
+	}
+	// A 404 means the caller asked for something that does not exist
+	// (a wrong id): expected, not a server problem.
+	level := slog.LevelWarn
+	if ah.StatusOf(err) == http.StatusNotFound {
+		level = slog.LevelInfo
+	}
+	d.Logger.Log(c.ctx, level, "AH call failed", "op", what, "status", ah.StatusOf(err), "member", logx.MemberHash(c.sess.MemberID), "err", err)
 }
 
 // ok returns structured content plus a text block holding a one-line
@@ -196,8 +202,8 @@ func limitOf(v *int) (int, *mcp.CallToolResult) {
 	return *v, nil
 }
 
-// annotations for a tool. openWorldHint is always false: every tool reads or
-// changes the signed-in account and AH's own catalogue, a closed set, never text
+// annotations for a tool. openWorldHint is false: the tool reads or changes
+// the signed-in account and AH's own catalogue, a closed set, never text
 // that third parties wrote (as a web search does). Clients that hold back
 // changes after reading outside text (De Assistent does) would otherwise refuse
 // every change made after a read, such as reopening an order after listing it.
@@ -212,6 +218,21 @@ func annotations(title string, readOnly, destructive, idempotent bool) mcp.ToolO
 }
 
 func readOnly(title string) mcp.ToolOption { return annotations(title, true, false, true) }
+
+// readOnlyOutside is a read tool whose result can hold text written outside
+// the household and AH: an own recipe may be imported from any website. It
+// says openWorldHint=true, so a client that holds back changes after outside
+// text (De Assistent) asks before changing anything. Adding stays possible
+// where that client allows free additions.
+func readOnlyOutside(title string) mcp.ToolOption {
+	return mcp.WithToolAnnotation(mcp.ToolAnnotation{
+		Title:           title,
+		ReadOnlyHint:    mcp.ToBoolPtr(true),
+		DestructiveHint: mcp.ToBoolPtr(false),
+		IdempotentHint:  mcp.ToBoolPtr(true),
+		OpenWorldHint:   mcp.ToBoolPtr(true),
+	})
+}
 
 func limitParam() mcp.ToolOption {
 	return mcp.WithInteger("limit", mcp.Description("Maximum number of results (default 20, max 100)."), mcp.Min(1), mcp.Max(100))
