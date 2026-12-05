@@ -77,6 +77,13 @@ type Fake struct {
 	LastCheckoutVars, LastConfirmVars map[string]any
 	// LastRecipeProductsVars holds the variables of the last recipe product suggestion query.
 	LastRecipeProductsVars map[string]any
+	// OwnRecipeType is the list item type of the own recipe (default MEMBER_RECIPE).
+	OwnRecipeType string
+	// RecipeFailures answers like AH did on 2026-12-05: "Subgraph errors
+	// redacted" for the member product suggestions, for the full own recipe
+	// query (the small one works), for an id asked as the wrong kind, and for
+	// title aliases of ids that are no own recipe.
+	RecipeFailures bool
 
 	ExchangeCalls atomic.Int64
 	RefreshCalls  atomic.Int64
@@ -445,23 +452,34 @@ func (f *Fake) serveGraphQL(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.Contains(q, "MCPSavedRecipes"):
 		f.op("recipes_saved")
-		writeJSON(w, 200, map[string]any{"data": map[string]any{"recipeCollectionCategories": savedRecipes()}})
+		writeJSON(w, 200, map[string]any{"data": map[string]any{"recipeCollectionCategories": savedRecipes(f.OwnRecipeType)}})
 	case strings.Contains(q, "MCPMemberRecipeTitles"):
 		f.op("recipes_titles")
-		writeJSON(w, 200, map[string]any{"data": memberRecipeTitles(q)})
+		writeJSON(w, 200, memberRecipeTitles(q, f.RecipeFailures))
 	case strings.Contains(q, "MCPRecipeSearch"):
 		f.op("recipes_search")
 		writeJSON(w, 200, recipeSearch(req.Variables))
 	case strings.Contains(q, "MCPMemberRecipeProducts"), strings.Contains(q, "MCPRecipeProducts"):
 		f.op("recipes_products")
 		f.LastRecipeProductsVars = req.Variables
+		if f.RecipeFailures && strings.Contains(q, "MCPMemberRecipeProducts") {
+			writeJSON(w, 200, redacted("memberRecipeProductSuggestions", "memberRecipeProductSuggestions"))
+			return
+		}
 		writeJSON(w, 200, recipeProducts(q, req.Variables))
+	case strings.Contains(q, "MCPMemberRecipeSmall("):
+		f.op("recipes_member_small")
+		writeJSON(w, 200, f.recipeAnswer("recipeMemberRecipe", memberRecipe(req.Variables["id"], true)))
 	case strings.Contains(q, "MCPMemberRecipe("):
 		f.op("recipes_member")
-		writeJSON(w, 200, map[string]any{"data": map[string]any{"recipeMemberRecipe": memberRecipe(req.Variables["id"])}})
-	case strings.Contains(q, "MCPRecipe("):
+		if f.RecipeFailures {
+			writeJSON(w, 200, redacted("recipeMemberRecipe", "recipeMemberRecipe"))
+			return
+		}
+		writeJSON(w, 200, f.recipeAnswer("recipeMemberRecipe", memberRecipe(req.Variables["id"], false)))
+	case strings.Contains(q, "MCPRecipeSmall("), strings.Contains(q, "MCPRecipe("):
 		f.op("recipes_recipe")
-		writeJSON(w, 200, map[string]any{"data": map[string]any{"recipe": allerhandeRecipe(req.Variables["id"])}})
+		writeJSON(w, 200, f.recipeAnswer("recipe", allerhandeRecipe(req.Variables["id"])))
 	case strings.Contains(q, "FetchMember"):
 		f.op("member")
 		writeJSON(w, 200, []byte(strings.Replace(string(fixture("member.json")), "EMAIL", f.Email, 1)))

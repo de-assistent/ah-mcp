@@ -53,9 +53,13 @@ func (d *Deps) savedRecipesTool() server.ServerTool {
 		if fail != nil {
 			return fail, nil
 		}
-		cats, err := ah.SavedRecipes(ctx, c.c)
+		cats, types, err := ah.SavedRecipes(ctx, c.c)
 		if err != nil {
 			return d.upstream(c, "get saved recipes", err), nil
+		}
+		if d.Logger != nil {
+			// Enum values only: tells which type AH uses for own recipes.
+			d.Logger.Info("saved recipes", "list_types", strings.Join(types, ","))
 		}
 		q := strings.ToLower(strings.TrimSpace(a.Query))
 		total := 0
@@ -147,15 +151,18 @@ func (d *Deps) getRecipeTool() server.ServerTool {
 		if fail != nil {
 			return fail, nil
 		}
-		r, err := ah.GetRecipe(ctx, c.c, kind, a.ID)
+		r, err := d.recipeAnyKind(c, kind, a.ID)
 		if errors.Is(err, ah.ErrRecipeNotFound) {
-			return toolError(codeNotFound, fmt.Sprintf("no %s recipe %d; check the kind and id with ah_saved_recipes or ah_search_recipes", kind, a.ID), nil), nil
+			return toolError(codeNotFound, fmt.Sprintf("no recipe %d; check the kind and id with ah_saved_recipes or ah_search_recipes", a.ID), nil), nil
 		}
 		if err != nil {
 			return d.upstream(c, "get recipe", err), nil
 		}
-		return ok(fmt.Sprintf("%s: %d ingredient(s), %d step(s).", r.Title, len(r.Ingredients), len(r.Steps)),
-			map[string]any{"recipe": r, "note": recipeNote}), nil
+		v := map[string]any{"recipe": r, "note": recipeNote}
+		if r.Kind != kind {
+			v["kind_note"] = kindSwitched(kind, r)
+		}
+		return ok(fmt.Sprintf("%s: %d ingredient(s), %d step(s).", r.Title, len(r.Ingredients), len(r.Steps)), v), nil
 	}}
 }
 
@@ -194,9 +201,30 @@ func (d *Deps) recipeProductsTool() server.ServerTool {
 		if fail != nil {
 			return fail, nil
 		}
+		used := kind
 		list, err := ah.RecipeProducts(ctx, c.c, kind, a.ID, a.Servings)
 		if err != nil {
-			return d.upstream(c, "get recipe products", err), nil
+			d.logAH(c, "get recipe products", err)
+		}
+		if err != nil || len(list) == 0 {
+			// A wrong kind gives an error or an empty list.
+			if l2, err2 := ah.RecipeProducts(ctx, c.c, otherKind(kind), a.ID, a.Servings); err2 == nil && len(l2) > 0 {
+				used, list, err = otherKind(kind), l2, nil
+			}
+		}
+		var bare *ah.Recipe
+		if err != nil || len(list) == 0 {
+			// No suggestions from AH: give the ingredients, to search one by one.
+			r, err2 := d.recipeAnyKind(c, kind, a.ID)
+			switch {
+			case err2 == nil && len(r.Ingredients) > 0:
+				bare, used, list, err = r, r.Kind, make([]ah.RecipeProduct, 0, len(r.Ingredients)), nil
+				for _, in := range r.Ingredients {
+					list = append(list, ah.RecipeProduct{Ingredient: in})
+				}
+			case err != nil:
+				return d.upstream(c, "get recipe products", err), nil
+			}
 		}
 		with := 0
 		var items []map[string]any
@@ -208,14 +236,61 @@ func (d *Deps) recipeProductsTool() server.ServerTool {
 				}
 			}
 		}
-		v := map[string]any{"kind": kind, "recipe_id": a.ID, "ingredients": list, "note": recipeNote}
+		v := map[string]any{"kind": used, "recipe_id": a.ID, "ingredients": list, "note": recipeNote}
+		if bare != nil {
+			v["title"] = bare.Title
+			v["note"] = "Albert Heijn gave no product suggestions for this recipe: these are its ingredients as text. Search each one the user " +
+				"still needs with ah_search_products and add the chosen products. " + recipeNote
+		}
+		if used != kind {
+			v["kind_note"] = fmt.Sprintf("Recipe %d is a recipe of kind %s, not %s: use that kind from now on.", a.ID, used, kind)
+		}
 		if len(items) > 0 {
 			v["add_items"] = items
 			v["add_hint"] = "add_items holds the suggested, orderable, non-optional products, ready for ah_add_to_shopping_list items; drop what the user already has."
 		}
-		if len(list) == 0 {
+		if len(list) == 0 && bare == nil {
 			v["note"] = "Albert Heijn suggests no products for this recipe. Read it with ah_get_recipe and search each ingredient with ah_search_products. " + recipeNote
 		}
 		return ok(fmt.Sprintf("%d ingredient(s), %d with a suggested product.", len(list), with), v), nil
 	}}
+}
+
+func otherKind(k ah.RecipeKind) ah.RecipeKind {
+	if k == ah.RecipeOwn {
+		return ah.RecipeAllerhande
+	}
+	return ah.RecipeOwn
+}
+
+// recipeAnyKind gets a recipe of the given kind and, when that fails, of the
+// other kind: a model may pick the wrong kind, and how AH marks own recipes in
+// the collection is not documented. The caller says when the kind changed.
+func (d *Deps) recipeAnyKind(c *call, kind ah.RecipeKind, id int) (*ah.Recipe, error) {
+	r, err := ah.GetRecipe(c.ctx, c.c, kind, id)
+	if err == nil {
+		return r, nil
+	}
+	if !errors.Is(err, ah.ErrRecipeNotFound) {
+		d.logAH(c, "get recipe", err)
+	}
+	r2, err2 := ah.GetRecipe(c.ctx, c.c, otherKind(kind), id)
+	if err2 == nil {
+		return r2, nil
+	}
+	if !errors.Is(err2, ah.ErrRecipeNotFound) {
+		d.logAH(c, "get recipe", err2)
+	}
+	if errors.Is(err, ah.ErrRecipeNotFound) && errors.Is(err2, ah.ErrRecipeNotFound) {
+		return nil, ah.ErrRecipeNotFound
+	}
+	if errors.Is(err, ah.ErrRecipeNotFound) {
+		return nil, err2
+	}
+	return nil, err
+}
+
+func kindSwitched(asked ah.RecipeKind, r *ah.Recipe) string {
+	return fmt.Sprintf("Recipe %d is a recipe of kind %s (%q), not %s: check it is the recipe meant, and use that kind from now on.",
+		r.ID, r.Kind, r.Title, asked)
 }

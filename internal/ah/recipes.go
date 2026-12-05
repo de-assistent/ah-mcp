@@ -6,6 +6,7 @@ package ah
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -25,8 +26,12 @@ import (
 // copied).
 //
 // UNVERIFIED: run on real data. In particular how own recipes show up in the
-// collection: list items carry {id, type}, and an own recipe is taken to be a
-// type containing "MEMBER" (the enum's values are not published).
+// collection: list items carry {id, type}, and the enum's values are not
+// published. An own recipe is a type containing "MEMBER", or a listed id
+// without an Allerhande summary that recipeMemberRecipe knows. The first live
+// try (2026-12-05) failed with "Subgraph errors redacted": queries here keep
+// AH's partial data and report the failing paths (graphQLPartial), and each
+// detail query falls back to a smaller one.
 
 // RecipeKind says which kind of recipe an id belongs to: the two have
 // separate id spaces and separate queries.
@@ -125,8 +130,9 @@ const savedRecipesQuery = `query MCPSavedRecipes {
 const maxOwnTitles = 50
 
 // SavedRecipes returns the member's recipe collection per category, with the
-// titles of own recipes looked up in one request.
-func SavedRecipes(ctx context.Context, c GraphQLDoer) ([]RecipeCategory, error) {
+// titles of own recipes looked up in one request, and the distinct list item
+// types AH used (enum values, for the log).
+func SavedRecipes(ctx context.Context, c GraphQLDoer) ([]RecipeCategory, []string, error) {
 	var resp struct {
 		Categories []struct {
 			ID        int    `json:"id"`
@@ -144,11 +150,19 @@ func SavedRecipes(ctx context.Context, c GraphQLDoer) ([]RecipeCategory, error) 
 			} `json:"recipes"`
 		} `json:"recipeCollectionCategories"`
 	}
-	if err := c.DoGraphQL(ctx, savedRecipesQuery, nil, &resp); err != nil {
-		return nil, fmt.Errorf("saved recipes: %w", err)
+	if err := graphQLPartial(ctx, c, savedRecipesQuery, nil, &resp); err != nil && len(resp.Categories) == 0 {
+		return nil, nil, fmt.Errorf("saved recipes: %w", err)
 	}
-	var own []int
-	seenOwn := map[int]bool{}
+	var lookup []int
+	seenLookup := map[int]bool{}
+	ask := func(id int) {
+		if !seenLookup[id] {
+			seenLookup[id] = true
+			lookup = append(lookup, id)
+		}
+	}
+	var types []string
+	seenType := map[string]bool{}
 	out := make([]RecipeCategory, 0, len(resp.Categories))
 	for _, cat := range resp.Categories {
 		summaries := map[int]RecipeRef{}
@@ -158,19 +172,23 @@ func SavedRecipes(ctx context.Context, c GraphQLDoer) ([]RecipeCategory, error) 
 		rc := RecipeCategory{ID: cat.ID, Name: cat.Name, IsDefault: cat.IsDefault, Recipes: []RecipeRef{}}
 		listed := map[int]bool{}
 		for _, it := range cat.List {
+			if !seenType[it.Type] {
+				seenType[it.Type] = true
+				types = append(types, it.Type)
+			}
 			if isOwnRecipeType(it.Type) {
 				rc.Recipes = append(rc.Recipes, RecipeRef{Kind: RecipeOwn, ID: it.ID})
-				if !seenOwn[it.ID] {
-					seenOwn[it.ID] = true
-					own = append(own, it.ID)
-				}
+				ask(it.ID)
 				continue
 			}
 			listed[it.ID] = true
-			if s, ok := summaries[it.ID]; ok {
+			if s, ok := summaries[it.ID]; ok && s.Title != "" {
 				rc.Recipes = append(rc.Recipes, s)
 			} else {
+				// Not an Allerhande recipe AH summarised: perhaps an own
+				// recipe under a type we do not know.
 				rc.Recipes = append(rc.Recipes, RecipeRef{Kind: RecipeAllerhande, ID: it.ID})
+				ask(it.ID)
 			}
 		}
 		// Summaries the list did not mention (if AH ever leaves list empty).
@@ -181,21 +199,19 @@ func SavedRecipes(ctx context.Context, c GraphQLDoer) ([]RecipeCategory, error) 
 		}
 		out = append(out, rc)
 	}
-	titles, err := ownRecipeTitles(ctx, c, own)
+	titles, err := ownRecipeTitles(ctx, c, lookup)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for i := range out {
 		for j := range out[i].Recipes {
 			r := &out[i].Recipes[j]
-			if r.Kind == RecipeOwn {
-				if t, ok := titles[r.ID]; ok {
-					r.Title, r.Servings, r.Minutes = t.Title, t.Servings, t.Minutes
-				}
+			if t, ok := titles[r.ID]; ok && (r.Kind == RecipeOwn || r.Title == "") {
+				*r = t
 			}
 		}
 	}
-	return out, nil
+	return out, types, nil
 }
 
 func isOwnRecipeType(t string) bool {
@@ -224,7 +240,9 @@ func ownRecipeTitles(ctx context.Context, c GraphQLDoer, ids []int) (map[int]Rec
 		Servings *servingNumber `json:"servings"`
 		Time     *recipeTime    `json:"time"`
 	}
-	if err := c.DoGraphQL(ctx, b.String(), nil, &resp); err != nil {
+	// An id that is no own recipe may fail on its own alias: keep the rest.
+	var ge *GraphQLError
+	if err := graphQLPartial(ctx, c, b.String(), nil, &resp); err != nil && !errors.As(err, &ge) {
 		return nil, fmt.Errorf("own recipe titles: %w", err)
 	}
 	for _, r := range resp {
@@ -282,6 +300,17 @@ const memberRecipeQuery = `query MCPMemberRecipe($id: Int!) {
   }
 }`
 
+// memberRecipeSmallQuery is the fallback when the full query fails: only
+// what is needed to shop the recipe.
+const memberRecipeSmallQuery = `query MCPMemberRecipeSmall($id: Int!) {
+  recipeMemberRecipe(id: $id) {
+    id
+    title
+    ingredients { text }
+    servings { number }
+  }
+}`
+
 const allerhandeRecipeQuery = `query MCPRecipe($id: Int!) {
   recipe(id: $id) {
     id
@@ -294,6 +323,15 @@ const allerhandeRecipeQuery = `query MCPRecipe($id: Int!) {
     servings { number }
     ingredients { text }
     preparation { steps summary }
+  }
+}`
+
+const allerhandeRecipeSmallQuery = `query MCPRecipeSmall($id: Int!) {
+  recipe(id: $id) {
+    id
+    title
+    servings { number }
+    ingredients { text }
   }
 }`
 
@@ -362,41 +400,59 @@ func ingredientTexts(in []ingredientText) []string {
 // ErrRecipeNotFound: AH returned no recipe for the id.
 var ErrRecipeNotFound = fmt.Errorf("ah: recipe not found")
 
-// GetRecipe returns an own or an Allerhande recipe.
+// GetRecipe returns an own or an Allerhande recipe. A field that fails is
+// left out when AH still returns the recipe; when the whole recipe fails, a
+// smaller query is tried before giving up with the first error.
 func GetRecipe(ctx context.Context, c GraphQLDoer, kind RecipeKind, id int) (*Recipe, error) {
-	vars := map[string]any{"id": id}
+	get, full, small := getAllerhandeRecipe, allerhandeRecipeQuery, allerhandeRecipeSmallQuery
 	if kind == RecipeOwn {
-		var resp struct {
-			R *struct {
-				ID          int              `json:"id"`
-				Title       string           `json:"title"`
-				Description string           `json:"description"`
-				Ingredients []ingredientText `json:"ingredients"`
-				Preparation *preparation     `json:"preparation"`
-				Servings    *servingNumber   `json:"servings"`
-				Time        *recipeTime      `json:"time"`
-				Author      *struct {
-					Origin *struct {
-						HostName string `json:"hostName"`
-						URL      string `json:"url"`
-					} `json:"origin"`
-				} `json:"author"`
-			} `json:"recipeMemberRecipe"`
-		}
-		if err := c.DoGraphQL(ctx, memberRecipeQuery, vars, &resp); err != nil {
-			return nil, fmt.Errorf("own recipe: %w", err)
-		}
-		r := resp.R
-		if r == nil || r.ID == 0 {
-			return nil, ErrRecipeNotFound
-		}
-		out := &Recipe{Kind: RecipeOwn, ID: r.ID, Title: r.Title, Description: strings.TrimSpace(r.Description),
-			Servings: r.Servings.number(), Minutes: r.Time.minutes(), Ingredients: ingredientTexts(r.Ingredients), Steps: r.Preparation.steps()}
-		if r.Author != nil && r.Author.Origin != nil {
-			out.Source, out.URL = r.Author.Origin.HostName, r.Author.Origin.URL
-		}
-		return out, nil
+		get, full, small = getOwnRecipe, memberRecipeQuery, memberRecipeSmallQuery
 	}
+	r, err := get(ctx, c, full, id)
+	if err == nil || errors.Is(err, ErrRecipeNotFound) {
+		return r, err
+	}
+	if r2, err2 := get(ctx, c, small, id); err2 == nil {
+		return r2, nil
+	}
+	return nil, fmt.Errorf("%s recipe: %w", kind, err)
+}
+
+func getOwnRecipe(ctx context.Context, c GraphQLDoer, query string, id int) (*Recipe, error) {
+	var resp struct {
+		R *struct {
+			ID          int              `json:"id"`
+			Title       string           `json:"title"`
+			Description string           `json:"description"`
+			Ingredients []ingredientText `json:"ingredients"`
+			Preparation *preparation     `json:"preparation"`
+			Servings    *servingNumber   `json:"servings"`
+			Time        *recipeTime      `json:"time"`
+			Author      *struct {
+				Origin *struct {
+					HostName string `json:"hostName"`
+					URL      string `json:"url"`
+				} `json:"origin"`
+			} `json:"author"`
+		} `json:"recipeMemberRecipe"`
+	}
+	err := graphQLPartial(ctx, c, query, map[string]any{"id": id}, &resp)
+	r := resp.R
+	if r == nil || r.ID == 0 {
+		if err != nil {
+			return nil, err
+		}
+		return nil, ErrRecipeNotFound
+	}
+	out := &Recipe{Kind: RecipeOwn, ID: r.ID, Title: r.Title, Description: strings.TrimSpace(r.Description),
+		Servings: r.Servings.number(), Minutes: r.Time.minutes(), Ingredients: ingredientTexts(r.Ingredients), Steps: r.Preparation.steps()}
+	if r.Author != nil && r.Author.Origin != nil {
+		out.Source, out.URL = r.Author.Origin.HostName, r.Author.Origin.URL
+	}
+	return out, nil
+}
+
+func getAllerhandeRecipe(ctx context.Context, c GraphQLDoer, query string, id int) (*Recipe, error) {
 	var resp struct {
 		R *struct {
 			ID          int              `json:"id"`
@@ -411,11 +467,12 @@ func GetRecipe(ctx context.Context, c GraphQLDoer, kind RecipeKind, id int) (*Re
 			Preparation *preparation     `json:"preparation"`
 		} `json:"recipe"`
 	}
-	if err := c.DoGraphQL(ctx, allerhandeRecipeQuery, vars, &resp); err != nil {
-		return nil, fmt.Errorf("recipe: %w", err)
-	}
+	err := graphQLPartial(ctx, c, query, map[string]any{"id": id}, &resp)
 	r := resp.R
 	if r == nil || r.ID == 0 {
+		if err != nil {
+			return nil, err
+		}
 		return nil, ErrRecipeNotFound
 	}
 	url := r.Href
@@ -486,10 +543,11 @@ func RecipeProducts(ctx context.Context, c GraphQLDoer, kind RecipeKind, id, ser
 		options["numberOfServings"] = servings
 	}
 	var resp map[string][]suggestion
-	if err := c.DoGraphQL(ctx, query, map[string]any{"options": options}, &resp); err != nil {
-		return nil, fmt.Errorf("recipe products: %w", err)
-	}
+	err := graphQLPartial(ctx, c, query, map[string]any{"options": options}, &resp)
 	list := resp[field]
+	if err != nil && len(list) == 0 {
+		return nil, fmt.Errorf("%s recipe products: %w", kind, err)
+	}
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Index < list[j].Index })
 	out := make([]RecipeProduct, 0, len(list))
 	for _, s := range list {

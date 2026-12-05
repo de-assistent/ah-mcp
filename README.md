@@ -446,7 +446,7 @@ free additions.
 | `ah_saved_recipes` | read, outside text | Recipes saved in the app (the heart) per category, own recipes ("Eigen recept") included: `kind` (`own`/`allerhande`), `id`, title, servings, minutes; `query?` filters titles. |
 | `ah_search_recipes` | read | Allerhande search: `query`, `limit`. |
 | `ah_get_recipe` | read, outside text | One recipe (`id`, `kind`): servings, minutes, ingredients as text, steps, source site of an own recipe. |
-| `ah_recipe_products` | read, outside text | AH's product per ingredient (`id`, `kind`, `servings?` for Allerhande), like *Voeg producten toe*; `add_items` ready for `ah_add_to_shopping_list`. Adds nothing. |
+| `ah_recipe_products` | read, outside text | AH's product per ingredient (`id`, `kind`, `servings?` for Allerhande), like *Voeg producten toe*; `add_items` ready for `ah_add_to_shopping_list`; without suggestions from AH, the ingredients as text. Adds nothing. |
 | `ah_bonus_offers` | read | `period=current\|next`, `keyword?`, `limit`; base/bonus price, discount %, computed tiers, period dates, `conditions` (e.g. exclusions), `store_only`, `stapel_bonus`. |
 | `ah_bonus_group` | read | Products of a group deal: `segment_id`, `period?`. |
 | `ah_personal_bonus` | read | Bonus Box offers with `activation_status` (read-only; activate in the AH app). |
@@ -540,9 +540,13 @@ on a real delivery-bundle order: reopening it, editing it with the cart tools
 in `active_order` mode, and placing it again paid at delivery
 (`ah_checkout_preview`, `ah_checkout_confirm`). Still marked `// UNVERIFIED`:
 
-- **Recipes** (`internal/ah/recipes.go`): the queries pass AH's validation
-  but have not run on real data; how own recipes appear in the saved
-  collection (a list type containing `MEMBER`) is an assumption.
+- **Recipes** (`internal/ah/recipes.go`): the queries pass AH's validation.
+  On real data (2026-12-05) the saved list found an own recipe, but its
+  details and product suggestions failed with "Subgraph errors redacted".
+  The tools now keep AH's partial data, fall back to a smaller query, try
+  the other kind when one fails, and return the ingredients as text when AH
+  suggests no products. The log names the failing GraphQL paths and the list
+  item types AH uses; which type marks an own recipe is still unknown.
 - **Draft orders** (`internal/ah/basket.go` heuristic): active-order detection
   and the cart tools were seen working on a reopened order, not yet on a
   draft order (slot chosen in the app, never placed).

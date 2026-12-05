@@ -128,15 +128,7 @@ func invalid(msg string) *mcp.CallToolResult { return toolError(codeInvalid, msg
 // (redacted) but never returned, since AH error bodies can contain
 // personal data.
 func (d *Deps) upstream(c *call, what string, err error) *mcp.CallToolResult {
-	if d.Logger != nil {
-		// A 404 means the caller asked for something that does not exist
-		// (a wrong id): expected, not a server problem.
-		level := slog.LevelWarn
-		if ah.StatusOf(err) == http.StatusNotFound {
-			level = slog.LevelInfo
-		}
-		d.Logger.Log(c.ctx, level, "AH call failed", "op", what, "status", ah.StatusOf(err), "member", logx.MemberHash(c.sess.MemberID), "err", err)
-	}
+	d.logAH(c, what, err)
 	switch {
 	case errors.Is(err, ah.ErrRateLimited):
 		return toolError(codeRateLimited, what+": Albert Heijn rate limit reached", nil)
@@ -149,6 +141,20 @@ func (d *Deps) upstream(c *call, what string, err error) *mcp.CallToolResult {
 	default:
 		return toolError(codeUpstream, what+" failed", nil)
 	}
+}
+
+// logAH logs a failed AH call, also one a tool recovers from.
+func (d *Deps) logAH(c *call, what string, err error) {
+	if d.Logger == nil {
+		return
+	}
+	// A 404 means the caller asked for something that does not exist
+	// (a wrong id): expected, not a server problem.
+	level := slog.LevelWarn
+	if ah.StatusOf(err) == http.StatusNotFound {
+		level = slog.LevelInfo
+	}
+	d.Logger.Log(c.ctx, level, "AH call failed", "op", what, "status", ah.StatusOf(err), "member", logx.MemberHash(c.sess.MemberID), "err", err)
 }
 
 // ok returns structured content plus a text block holding a one-line

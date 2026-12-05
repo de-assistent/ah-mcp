@@ -16,11 +16,14 @@ const (
 	AllerhandeRecipeID = 9001
 )
 
-func savedRecipes() []any {
+func savedRecipes(ownType string) []any {
+	if ownType == "" {
+		ownType = "MEMBER_RECIPE"
+	}
 	return []any{
 		map[string]any{"id": 1, "name": "Favorieten", "isDefault": true,
 			"list": []any{
-				map[string]any{"id": OwnRecipeID, "type": "MEMBER_RECIPE"},
+				map[string]any{"id": OwnRecipeID, "type": ownType},
 				map[string]any{"id": AllerhandeRecipeID, "type": "RECIPE"},
 			},
 			"recipes": []any{map[string]any{"id": AllerhandeRecipeID, "title": "Stamppot boerenkool",
@@ -32,18 +35,42 @@ func savedRecipes() []any {
 
 var titleAlias = regexp.MustCompile(`(m\d+): recipeMemberRecipe\(id: (\d+)\)`)
 
-func memberRecipeTitles(q string) map[string]any {
-	out := map[string]any{}
+func memberRecipeTitles(q string, failures bool) map[string]any {
+	data := map[string]any{}
+	var errs []any
 	for _, m := range titleAlias.FindAllStringSubmatch(q, -1) {
 		id, _ := strconv.Atoi(m[2])
 		if id == OwnRecipeID {
-			out[m[1]] = map[string]any{"id": id, "title": "Rode kool-ovenschotel",
+			data[m[1]] = map[string]any{"id": id, "title": "Rode kool-ovenschotel",
 				"servings": map[string]any{"number": 4}, "time": map[string]any{"cook": 15, "oven": 25, "wait": 0}}
-		} else {
-			out[m[1]] = nil
+			continue
+		}
+		data[m[1]] = nil
+		if failures {
+			errs = append(errs, map[string]any{"message": "Subgraph errors redacted", "path": []any{m[1]}})
 		}
 	}
+	out := map[string]any{"data": data}
+	if len(errs) > 0 {
+		out["errors"] = errs
+	}
 	return out
+}
+
+// redacted is AH's answer when a subgraph fails: the field is null and the
+// message says nothing.
+func redacted(field string, path ...any) map[string]any {
+	return map[string]any{"data": map[string]any{field: nil},
+		"errors": []any{map[string]any{"message": "Subgraph errors redacted", "path": path}}}
+}
+
+// recipeAnswer answers a recipe detail query; with RecipeFailures an id
+// asked as the wrong kind fails instead of being null.
+func (f *Fake) recipeAnswer(field string, recipe any) map[string]any {
+	if recipe == nil && f.RecipeFailures {
+		return redacted(field, field)
+	}
+	return map[string]any{"data": map[string]any{field: recipe}}
 }
 
 func idOf(v any) int {
@@ -56,9 +83,15 @@ func idOf(v any) int {
 	return 0
 }
 
-func memberRecipe(id any) any {
+func memberRecipe(id any, small bool) any {
 	if idOf(id) != OwnRecipeID {
 		return nil
+	}
+	if small {
+		return map[string]any{"id": OwnRecipeID, "title": "Rode kool-ovenschotel",
+			"ingredients": []any{map[string]any{"text": "500 g rode kool"}, map[string]any{"text": "1 kg kruimige aardappelen"},
+				map[string]any{"text": "2 appels"}, map[string]any{"text": "paneermeel"}},
+			"servings": map[string]any{"number": 4}}
 	}
 	return map[string]any{"id": OwnRecipeID, "title": "Rode kool-ovenschotel", "description": "Uit de oven.",
 		"ingredients": []any{map[string]any{"text": "500 g rode kool"}, map[string]any{"text": "1 kg kruimige aardappelen"},
