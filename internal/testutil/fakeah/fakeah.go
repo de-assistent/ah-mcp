@@ -75,6 +75,8 @@ type Fake struct {
 	// LastCheckoutVars and LastConfirmVars hold the variables of the last
 	// checkout query and confirm mutation.
 	LastCheckoutVars, LastConfirmVars map[string]any
+	// LastRecipeProductsVars holds the variables of the last recipe product suggestion query.
+	LastRecipeProductsVars map[string]any
 
 	ExchangeCalls atomic.Int64
 	RefreshCalls  atomic.Int64
@@ -441,6 +443,25 @@ func (f *Fake) serveGraphQL(w http.ResponseWriter, r *http.Request) {
 	}
 	q := req.Query
 	switch {
+	case strings.Contains(q, "MCPSavedRecipes"):
+		f.op("recipes_saved")
+		writeJSON(w, 200, map[string]any{"data": map[string]any{"recipeCollectionCategories": savedRecipes()}})
+	case strings.Contains(q, "MCPMemberRecipeTitles"):
+		f.op("recipes_titles")
+		writeJSON(w, 200, map[string]any{"data": memberRecipeTitles(q)})
+	case strings.Contains(q, "MCPRecipeSearch"):
+		f.op("recipes_search")
+		writeJSON(w, 200, recipeSearch(req.Variables))
+	case strings.Contains(q, "MCPMemberRecipeProducts"), strings.Contains(q, "MCPRecipeProducts"):
+		f.op("recipes_products")
+		f.LastRecipeProductsVars = req.Variables
+		writeJSON(w, 200, recipeProducts(q, req.Variables))
+	case strings.Contains(q, "MCPMemberRecipe("):
+		f.op("recipes_member")
+		writeJSON(w, 200, map[string]any{"data": map[string]any{"recipeMemberRecipe": memberRecipe(req.Variables["id"])}})
+	case strings.Contains(q, "MCPRecipe("):
+		f.op("recipes_recipe")
+		writeJSON(w, 200, map[string]any{"data": map[string]any{"recipe": allerhandeRecipe(req.Variables["id"])}})
 	case strings.Contains(q, "FetchMember"):
 		f.op("member")
 		writeJSON(w, 200, []byte(strings.Replace(string(fixture("member.json")), "EMAIL", f.Email, 1)))

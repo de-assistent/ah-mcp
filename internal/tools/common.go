@@ -1,4 +1,4 @@
-// Package tools implements the 29 ah-mcp MCP tools. register.go lists them.
+// Package tools implements the 33 ah-mcp MCP tools. register.go lists them.
 package tools
 
 import (
@@ -196,8 +196,8 @@ func limitOf(v *int) (int, *mcp.CallToolResult) {
 	return *v, nil
 }
 
-// annotations for a tool. openWorldHint is always false: every tool reads or
-// changes the signed-in account and AH's own catalogue, a closed set, never text
+// annotations for a tool. openWorldHint is false: the tool reads or changes
+// the signed-in account and AH's own catalogue, a closed set, never text
 // that third parties wrote (as a web search does). Clients that hold back
 // changes after reading outside text (De Assistent does) would otherwise refuse
 // every change made after a read, such as reopening an order after listing it.
@@ -212,6 +212,21 @@ func annotations(title string, readOnly, destructive, idempotent bool) mcp.ToolO
 }
 
 func readOnly(title string) mcp.ToolOption { return annotations(title, true, false, true) }
+
+// readOnlyOutside is a read tool whose result can hold text written outside
+// the household and AH: an own recipe may be imported from any website. It
+// says openWorldHint=true, so a client that holds back changes after outside
+// text (De Assistent) asks before changing anything. Adding stays possible
+// where that client allows free additions.
+func readOnlyOutside(title string) mcp.ToolOption {
+	return mcp.WithToolAnnotation(mcp.ToolAnnotation{
+		Title:           title,
+		ReadOnlyHint:    mcp.ToBoolPtr(true),
+		DestructiveHint: mcp.ToBoolPtr(false),
+		IdempotentHint:  mcp.ToBoolPtr(true),
+		OpenWorldHint:   mcp.ToBoolPtr(true),
+	})
+}
 
 func limitParam() mcp.ToolOption {
 	return mcp.WithInteger("limit", mcp.Description("Maximum number of results (default 20, max 100)."), mcp.Min(1), mcp.Max(100))
